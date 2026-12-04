@@ -259,7 +259,7 @@ sequenceDiagram
 
     CLI->>CLI: MatchSuggestionsToBlocksWithBuffer (UTF-16 + 32-Unit Context) & Sort StartIndex DESC
     CLI->>GDocs: POST /v1/documents/{id}:batchUpdate (writeMode: SUGGEST, requiredRevisionId, deleteContentRange + insertText)
-    GDocs-->>CLI: suggestionResponses (createdSuggestionIds; auto re-anchor on 400 FAILED_PRECONDITION)
+    GDocs-->>CLI: suggestionResponses (createdSuggestionIds, auto re-anchor on 400 FAILED_PRECONDITION)
     CLI->>GDocs: POST /v1/documents/{id}:batchUpdate (Coordinate-free addCommentReply with Reason & Learning Point)
 
     opt Has Figure (VISUAL_N) or Table (TABLE_N) Suggestions
