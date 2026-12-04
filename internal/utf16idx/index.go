@@ -21,31 +21,37 @@ type EditableBlock struct {
 
 // RawSuggestion represents a text revision or hint proposed by Gemini.
 type RawSuggestion struct {
-	OriginalText  string `json:"originalText"`
-	SuggestedText string `json:"suggestedText"`
-	Category      string `json:"category"`
-	Reason        string `json:"reason"`
-	LearningPoint string `json:"learningPoint"`
+	OriginalText       string `json:"originalText"`
+	SuggestedText      string `json:"suggestedText"`
+	Category           string `json:"category"`
+	Reason             string `json:"reason"`
+	LearningPoint      string `json:"learningPoint"`
+	RecurrenceRisk     string `json:"recurrenceRisk,omitempty"`     // "high", "medium", "low" (set when --profile is active)
+	ProfilePatternID   string `json:"profilePatternId,omitempty"`   // e.g., "RP-01" referencing WritingProfile.RecurrencePatterns
+	HistoricalEvidence string `json:"historicalEvidence,omitempty"` // concise evidence from past review history
 }
 
 // MatchedSuggestion represents a suggestion resolved to exact Google Docs UTF-16 coordinates.
 type MatchedSuggestion struct {
-	ID            string `json:"id"`
-	OriginalText  string `json:"originalText"`
-	SuggestedText string `json:"suggestedText"`
-	Category      string `json:"category"`
-	Reason        string `json:"reason"`
-	LearningPoint string `json:"learningPoint"`
-	StartIndex    int    `json:"startIndex"`
-	EndIndex      int    `json:"endIndex"`
-	CtxBefore     string `json:"ctxBefore,omitempty"`
-	CtxAfter      string `json:"ctxAfter,omitempty"`
-	TabID         string `json:"tabId,omitempty"`
-	HintOnly      bool   `json:"hintOnly"`
-	FilePath      string `json:"filePath,omitempty"`
-	LineNumber    int    `json:"lineNumber,omitempty"`
-	AnchorStatus  string `json:"anchorStatus,omitempty"` // "exact", "reanchored", "stale_superseded", "stale_ambiguous", "stale_out_of_scope"
-	ShiftDelta    int    `json:"shiftDelta,omitempty"`
+	ID                 string `json:"id"`
+	OriginalText       string `json:"originalText"`
+	SuggestedText      string `json:"suggestedText"`
+	Category           string `json:"category"`
+	Reason             string `json:"reason"`
+	LearningPoint      string `json:"learningPoint"`
+	RecurrenceRisk     string `json:"recurrenceRisk,omitempty"`
+	ProfilePatternID   string `json:"profilePatternId,omitempty"`
+	HistoricalEvidence string `json:"historicalEvidence,omitempty"`
+	StartIndex         int    `json:"startIndex"`
+	EndIndex           int    `json:"endIndex"`
+	CtxBefore          string `json:"ctxBefore,omitempty"`
+	CtxAfter           string `json:"ctxAfter,omitempty"`
+	TabID              string `json:"tabId,omitempty"`
+	HintOnly           bool   `json:"hintOnly"`
+	FilePath           string `json:"filePath,omitempty"`
+	LineNumber         int    `json:"lineNumber,omitempty"`
+	AnchorStatus       string `json:"anchorStatus,omitempty"` // "exact", "reanchored", "stale_superseded", "stale_ambiguous", "stale_out_of_scope"
+	ShiftDelta         int    `json:"shiftDelta,omitempty"`
 }
 
 // RangeInterval represents a half-open UTF-16 character interval [StartIndex, EndIndex).
@@ -206,19 +212,22 @@ func MatchSuggestionsToBlocksWithBuffer(blocks []EditableBlock, settledBuf *Sett
 				cat = defaultCategory
 			}
 			item := MatchedSuggestion{
-				ID:            formatSuggestionItemID(idx + 1),
-				OriginalText:  orig,
-				SuggestedText: repl,
-				Category:      cat,
-				Reason:        sug.Reason,
-				LearningPoint: sug.LearningPoint,
-				StartIndex:    foundRange.StartIndex,
-				EndIndex:      foundRange.EndIndex,
-				CtxBefore:     ctxBefore,
-				CtxAfter:      ctxAfter,
-				TabID:         tabID,
-				HintOnly:      hintOnly,
-				AnchorStatus:  AnchorStatusExact,
+				ID:                 formatSuggestionItemID(idx + 1),
+				OriginalText:       orig,
+				SuggestedText:      repl,
+				Category:           cat,
+				Reason:             sug.Reason,
+				LearningPoint:      sug.LearningPoint,
+				RecurrenceRisk:     strings.TrimSpace(sug.RecurrenceRisk),
+				ProfilePatternID:   strings.TrimSpace(sug.ProfilePatternID),
+				HistoricalEvidence: strings.TrimSpace(sug.HistoricalEvidence),
+				StartIndex:         foundRange.StartIndex,
+				EndIndex:           foundRange.EndIndex,
+				CtxBefore:          ctxBefore,
+				CtxAfter:           ctxAfter,
+				TabID:              tabID,
+				HintOnly:           hintOnly,
+				AnchorStatus:       AnchorStatusExact,
 			}
 			if matchedBlock != nil {
 				item.FilePath = matchedBlock.FilePath

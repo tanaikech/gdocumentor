@@ -1,6 +1,6 @@
 # 🧪 End-to-End Verification & Feature Testing Guide (`gdocumentor`)
 
-**[⬅️ Back to Main README](README.md)** | **[⚡ 21 One-Command Test Cookbook (`TEST_COMMANDS.md`)](TEST_COMMANDS.md)** | **[🤖 Agent Skill Specification (`skills/documentor-ai/SKILL.md`)](skills/documentor-ai/SKILL.md)** | **[📋 JSON I/O Schema (`skills/documentor-ai/references/json_schema.md`)](skills/documentor-ai/references/json_schema.md)**
+**[⬅️ Back to Main README](README.md)** | **[⚡ 25 One-Command Test Cookbook (`TEST_COMMANDS.md`)](TEST_COMMANDS.md)** | **[🤖 Agent Skill Specification (`skills/documentor-ai/SKILL.md`)](skills/documentor-ai/SKILL.md)** | **[📋 JSON I/O Schema (`skills/documentor-ai/references/json_schema.md`)](skills/documentor-ai/references/json_schema.md)**
 
 ---
 
@@ -12,7 +12,7 @@ This step-by-step testing guide provides **self-contained, hands-on test scenari
 
 Every test scenario below is **100% self-contained**: it includes ready-to-copy shell commands that create any required sample manuscripts, source code files, or RAG rulebooks inside an isolated temporary directory (`/tmp/gdocumentor_test_*`), execute `gdocumentor`, verify the expected results, and **automatically clean up both local temporary files (`rm -rf "$TEST_DIR"`) and the temporary Google Document created on Google Drive (`./gdocumentor manage -d "$DOC_ID" --delete-doc`)** upon completion.
 
-### Quick Summary of the 13 Test Scenarios
+### Quick Summary of the 14 Test Scenarios
 
 | Test # | Feature Under Test | Required Credentials (`GEMINI_API_KEY` / Google OAuth2 Access Token) | Key Capabilities Verified | Est. Time |
 | :--- | :--- | :--- | :--- | :--- |
@@ -29,6 +29,7 @@ Every test scenario below is **100% self-contained**: it includes ready-to-copy 
 | **[Test 11](#test-11--access-token-free-local-mode---no-auth-mcp-noauth-true--dual-output--o--save-local-with-access-token)** | **Access-Token-Free Mode (`--no-auth` / MCP `noAuth: true`) & Dual Local Output (`-o <file>` / `--save-local` with Access Token)** | **`GEMINI_API_KEY`: Required** (CLI) / **Not Required** (MCP)<br/>**Access Token: Not Required** (Steps 1–2 `--no-auth`) / **Required** (Step 3 Dual Output) | Verifying local Markdown report generation without an Access Token (CLI & MCP) AND simultaneous Pageless Google Doc + local Markdown file output when using an Access Token | 2 min |
 | **[Test 12](#test-12--direct-google-docs-editing-edit-subcommand-create-delete-plainmarkdown-insert-via-file--pipe--here-string--heredoc--redirect-image-insertreplacedelete-replace--delete-ranges--0-gemini-tokens)** | **Direct Google Docs Editing (`edit` Subcommand: Create, Delete, Plain/Markdown Insert, Image Insert/Replace/Delete, Replace & Delete Ranges — 0 Gemini Tokens)** | **`GEMINI_API_KEY`: Not Required** (`0` tokens)<br/>**Access Token: Required** | `--create-doc`, `--delete-doc`, `--markdown` (headings, bold/italic/code/links, lists, tables, images), `--insert-image`/`--replace-image`/`--delete-image`, `--prepend`/`--append`/`--at`/`--before`/`--after`/`--before-paragraph`/`--after-paragraph`, pipe `\|`, `<<<`, `<<EOF`, `<`, `--find`/`--replace`, `--delete-range`/`--delete-text`/`--clear` | 2 min |
 | **[Test 13](#test-13--dual-ai-execution-architecture-mcp-host-ai-engine-vs-internal-gemini-api-fallback--agy--p-non-interactive-verification)** | **Dual AI Execution Architecture (MCP Host-AI Engine vs. Internal Gemini API Fallback & `agy -p` Verification)** | **`GEMINI_API_KEY`: Not Required** (MCP Host-AI default)<br/>**Access Token: Not Required** (`noAuth: true`) | Zero-`GEMINI_API_KEY` MCP 1-Step Fast Path & 2-Step Prepare/Apply, `useInternalGemini: true` / `DOCUMENTOR_MCP_USE_INTERNAL_GEMINI=1` rollback, and non-interactive `agy -p --dangerously-skip-permissions` E2E verification | 2 min |
+| **[Test 14](#test-14--writing-profile-extraction-profile--recurrence-prevention-coaching-proofread---profile--advise----learn-from--mcp-gdocumentor_profile)** | **Writing Profile Extraction (`profile`) & Recurrence-Prevention Coaching (`proofread --profile` / `advise` / `--learn-from` / MCP `gdocumentor_profile`, v1.2.0)** | **`GEMINI_API_KEY`: Required** (CLI) / **Not Required** (MCP)<br/>**Access Token: Required** (Google Docs `profile`) / **Not Required** (`--no-auth --profile`) | 3-pillar profile extraction (`recurrencePatterns`, `reviewerCriteria`, `preservedAuthorStyle`), Drive comments & revision diffs, pipe `--profile -` safety, 1-step `--learn-from`, anti-hallucination ID guard, and 0-token MCP `gdocumentor_profile` | 2 min |
 
 ---
 
@@ -740,6 +741,44 @@ rm -rf "$TEST_DIR"
 - **Step 1**: `TestMCPHostAIAgentExecutionZeroGeminiKey` passes all sub-checks (Phase 1 `requiresAgentAi: true`, Phase 2 `AppliedSuggestionsCount: 1` without re-inserting the Google Doc, 1-Step Local Mode, `summary` 2-step, `draft` 1-step, and `DOCUMENTOR_MCP_USE_INTERNAL_GEMINI=1` fallback).
 - **Step 2**: With `GEMINI_API_KEY` unset, `gdocumentor mcp` returns `requiresAgentAi: true`, `model: "agent-ai"`, and a populated `preparedContext.userPrompt`.
 - **Step 3**: `agy` uses its own Host AI model to generate `aiResult` and saves `$TEST_DIR/agy_host_ai_report.md`, which is then cleaned up.
+
+---
+
+## Test 14 — Writing Profile Extraction (`profile`) & Recurrence-Prevention Coaching (`proofread --profile` / `advise` / `--learn-from` / MCP `gdocumentor_profile`)
+
+- **🔑 Required Credentials:** `GEMINI_API_KEY`: **Required** for CLI `profile` / `advise` (**Not Required** for MCP `gdocumentor_profile` Host-AI mode) | Google Docs / Drive OAuth2 Access Token: **Required** for Google Docs history extraction (**Not Required** for `--no-auth --profile`)
+
+### Objective
+Verify all v1.2.0 Writing Profile & Recurrence-Prevention capabilities:
+1. Automated unit & `httptest` mock integration suites across `internal/gdocs` (Drive `comments.list` pagination, `revisions.list` `exportLinks["text/plain"]` diffs, 403 graceful degradation, 429 retry), `internal/profile` (3-format loader, JSON/MD/both output, anti-hallucination `profilePatternId` guard), and `internal/cli` (`--profile -` pipe safety, `--learn-from` 1-step multi-doc review, and 0-token MCP `gdocumentor_profile`).
+2. Local `--no-auth --profile` recurrence-prevention review and MCP `gdocumentor_profile` 0-token JSON-RPC execution.
+
+### Self-Contained Procedure
+
+```bash
+# 1. Run automated race-enabled tests for all v1.2.0 profile, history, pipe, and MCP suites
+go test -race -count=1 -v ./internal/gdocs -run "TestFetchDrive|TestDoGoogleGetWithRetry"
+go test -race -count=1 -v ./internal/profile
+go test -race -count=1 -v ./internal/cli -run "TestParseArgsProfile|TestPipeSafetyProfile|TestEndToEndProfile"
+
+# 2. Verify CLI help & version
+./gdocumentor --version
+./gdocumentor profile --help
+
+# 3. Verify 0-token MCP gdocumentor_profile tool listing and Phase 2 profile save
+TEST_DIR=$(mktemp -d /tmp/gdocumentor_test14_XXXXXX)
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"outputPath":"%s/profile.json","profileFormat":"both","aiProfileResult":{"summary":"E2E test profile","recurrencePatterns":[{"id":"RP-01","category":"Conciseness","title":"Filler words","description":"Avoid vague adverbs","severity":"high","frequency":3,"docCount":2,"avoidanceRule":"Use concrete metrics"}],"reviewerCriteria":[],"preservedAuthorStyle":[{"id":"AS-01","trait":"Direct prose","description":"Concise sentences","doNotRewriteRule":"Keep short sentences."}],"selfCheckChecklist":["Check for vague adverbs"]}}}}\n' "$TEST_DIR" \
+  | env -u GEMINI_API_KEY ./gdocumentor mcp | jq -c '{id, isError: .result.isError, saved: .result.structuredContent.profileOutputPaths}'
+ls -lh "$TEST_DIR/profile.json" "$TEST_DIR/profile.md"
+
+# 4. Clean up
+rm -rf "$TEST_DIR"
+```
+
+### Expected Result
+- **Step 1**: All tests pass cleanly under `-race` with zero failures.
+- **Step 2**: Prints `gdocumentor version 1.2.0` and detailed `profile` usage guide.
+- **Step 3**: `gdocumentor_profile` succeeds without `GEMINI_API_KEY` and generates both `$TEST_DIR/profile.json` and `$TEST_DIR/profile.md`.
 
 ---
 

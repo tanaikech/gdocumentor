@@ -10,6 +10,7 @@ import (
 
 	"github.com/tanaikech/gdocumentor/internal/gdocs"
 	"github.com/tanaikech/gdocumentor/internal/gemini"
+	"github.com/tanaikech/gdocumentor/internal/profile"
 	"github.com/tanaikech/gdocumentor/internal/utf16idx"
 )
 
@@ -309,6 +310,14 @@ func RenderCoachingReport(w io.Writer, out *CLIOutput) {
 	isJa := out.Language == "ja"
 	sep := strings.Repeat("─", 74)
 
+	if out.Command == "profile" && out.WritingProfile != nil {
+		RenderWritingProfileReport(w, out)
+		return
+	}
+	if len(out.BatchResults) > 0 {
+		RenderMultiDocProofreadReport(w, out)
+		return
+	}
 	if out.RequiresAgentAI && out.PreparedContext != nil {
 		fmt.Fprintf(w, "\n%s%s%s\n", ansiCyan, sep, ansiReset)
 		if isJa {
@@ -773,6 +782,16 @@ func renderLearningSummaryDetails(w io.Writer, ls *gemini.LearningSummary, isJa 
 			fmt.Fprintf(w, "   ✔ %s\n", tip)
 		}
 	}
+	if len(ls.SelfCheckChecklist) > 0 {
+		lbl := "✅ Pre-Submission Self-Check Checklist (Profile-Guided):"
+		if isJa {
+			lbl = "✅ 執筆・提出前のセルフチェックリスト（再発防止プロファイル適用）:"
+		}
+		fmt.Fprintf(w, "\n%s%s%s\n", ansiBold+ansiCyan, lbl, ansiReset)
+		for _, chk := range ls.SelfCheckChecklist {
+			fmt.Fprintf(w, "   [ ] %s\n", chk)
+		}
+	}
 }
 
 // RenderDocURLBox prints a highlighted box containing the Google Docs URL and Document ID.
@@ -890,6 +909,7 @@ type AgentPreparedContext struct {
 	ExistingSuggestions  []gdocs.ExistingSuggestion `json:"existingSuggestions,omitempty"`
 	ExistingComments     []gdocs.ActiveComment      `json:"existingComments,omitempty"`
 	ResolvedReviews      []gdocs.ResolvedReview     `json:"resolvedReviews,omitempty"`
+	SourceDocuments      []profile.SourceDocSummary `json:"sourceDocuments,omitempty"`
 	CoachingPrompt       string                     `json:"coachingPrompt"`
 	ExpectedJSONSchema   map[string]any             `json:"expectedJsonSchema,omitempty"`
 }
@@ -939,4 +959,10 @@ type CLIOutput struct {
 	EditResult                  *gdocs.EditDocumentResult        `json:"editResult,omitempty"`
 	InspectedDoc                *gdocs.ParsedDocument            `json:"inspectedDoc,omitempty"`
 	DecisionRecord              *gdocs.DecisionRecordSummary     `json:"decisionRecord,omitempty"`
+	WritingProfile              *profile.WritingProfile          `json:"writingProfile,omitempty"`
+	ProfileOutputPaths          []string                         `json:"profileOutputPaths,omitempty"`
+	ProfileSource               string                           `json:"profileSource,omitempty"`
+	DocErrors                   []gdocs.MultiDocHistoryError     `json:"docErrors,omitempty"`
+	Warnings                    []string                         `json:"warnings,omitempty"`
+	BatchResults                []*CLIOutput                     `json:"batchResults,omitempty"`
 }

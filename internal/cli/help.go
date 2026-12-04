@@ -8,8 +8,10 @@ import (
 
 func normalizeHelpTopic(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "proofread":
+	case "proofread", "advise":
 		return "proofread"
+	case "profile", "learn", "extract-profile":
+		return "profile"
 	case "summary":
 		return "summary"
 	case "draft":
@@ -36,6 +38,8 @@ func PrintSubcommandHelp(w io.Writer, topic string) {
 		printSetupHelp(w)
 	case "proofread":
 		printProofreadHelp(w)
+	case "profile":
+		printProfileHelp(w)
 	case "summary":
 		printSummaryHelp(w)
 	case "draft":
@@ -63,7 +67,8 @@ USAGE:
   gdocumentor <subcommand> --help   (or -h: show detailed help & examples for a specific subcommand)
 
 SUBCOMMANDS:
-  proofread   Proofread local files/code or an existing Google Doc and apply inline suggestions/comments (default when -i/-t/-d is passed)
+  proofread   Proofread local files/code or existing Google Doc(s) and apply inline suggestions/comments (alias: advise)
+  profile     Extract a reusable 3-pillar WritingProfile (recurrence patterns, reviewer criteria, author style) from Google Docs history
   summary     Analyze existing inline suggestions & comments on a Google Doc and generate a Learning Summary
   draft       Generate a structured initial draft into a new or blank Google Doc (or local file) from a topic/prompt
   edit        Create/delete a Google Doc, insert text/Markdown/images, replace text/ranges, or delete ranges (0 Gemini tokens)
@@ -78,6 +83,7 @@ TIP — SUBCOMMAND HELP:
   Running 'gdocumentor' or 'gdocumentor <subcommand>' with no arguments (or with --help / -h) displays detailed usage:
     gdocumentor setup --help       Detailed multi-agent & cross-platform (WSL2 <-> Windows) installer guide
     gdocumentor proofread --help   Detailed proofreading, Socratic Hint-Only, RAG, and partial-range guide
+    gdocumentor profile --help     Detailed WritingProfile extraction & recurrence-prevention pipeline guide
     gdocumentor summary --help     Detailed review thread analysis & Coaching Summary Tab guide
     gdocumentor draft --help       Detailed initial draft generation guide
     gdocumentor edit --help        Detailed 0-token Google Docs text/Markdown/table/image editing guide
@@ -102,7 +108,16 @@ RAG / ORGANIZATION GUIDELINES & AI PERSONA FLAGS:
       --persona <text>        Custom AI coach persona/positioning (can also be defined inside any RAG rulebook file)
 
 GOOGLE DOCS & WORKSPACE FLAGS:
-  -d, --doc-id <id|url>       Existing Google Document ID or full URL (if omitted with local files, creates a new Doc)
+  -d, --doc-id <id|url>       Existing Google Document ID/URL (comma-separated or repeated -d for profile & multi-doc proofread)
+      --profile <file|->      Load a WritingProfile (.json / .md / '-' stdin) for recurrence-prevention coaching (proofread / advise)
+      --learn-from <ids>      1-step chain: extract WritingProfile from historical Doc(s) then proofread target Doc(s)/files
+      --save-profile <path>   Save the extracted WritingProfile during a 1-step --learn-from run
+      --profile-format <fmt>  Profile output format: "json" (default), "md", or "both" (profile subcommand)
+      --max-revisions <N>     Max historical Drive revisions sampled per doc for diff extraction (default: 5; 0 skips)
+      --author <name>         Optional author identity hint for profile extraction
+      --reviewer <name>       Optional reviewer filter hint for profile extraction
+      --exclude-ai-comments   Exclude DocuMentor AI's own signature comments/suggestions during profile extraction
+      --fail-fast             Abort multi-document profile/proofread on first error instead of warning and continuing
       --title <string>        Custom title when creating a new Google Document
       --parent-folder <id>    Google Drive Folder ID or URL where the new Google Document should be created
       --tab-id <id>           Target tab ID within a multi-tab Google Document (e.g. "t.0")
@@ -667,8 +682,9 @@ HOW HOST-AI MODE WORKS (ZERO GEMINI_API_KEY REQUIRED):
   • Optional Internal Gemini Mode: Set environment variable DOCUMENTOR_MCP_USE_INTERNAL_GEMINI=1 (plus GEMINI_API_KEY)
     if you want the MCP server to call the Gemini API internally instead of using the Host AI's LLM.
 
-EXPOSED MCP TOOLS (6 TOOLS):
-  • gdocumentor_proofread   Proofread local files/code/URLs or Google Docs (Suggest Mode or Socratic Hint-Only Mode)
+EXPOSED MCP TOOLS (7 TOOLS):
+  • gdocumentor_proofread   Proofread local files/code/URLs or Google Docs (Suggest Mode, Socratic Hints, or --profile Recurrence Prevention)
+  • gdocumentor_profile     Extract a reusable 3-pillar WritingProfile (recurrence patterns, reviewer criteria, author style) from Google Docs
   • gdocumentor_summary     Analyze existing suggestions/comments on a Google Doc and generate a Learning Summary
   • gdocumentor_inspect     Inspect paragraph numbers (#1, #2...), UTF-16 (@start:end) coordinates, and VISUAL_1/TABLE_1 IDs
   • gdocumentor_draft       Generate a grounded initial draft into a new/blank Google Doc or local file
@@ -686,6 +702,49 @@ EXAMPLES:
 
   # 2. Test the MCP JSON-RPC 2.0 server handshake and tool listing from your terminal
   printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | gdocumentor mcp | jq .
+`
+	fmt.Fprint(w, text)
+}
+
+func printProfileHelp(w io.Writer) {
+	text := `gdocumentor profile — Writing & Review Profile Extraction + Recurrence Prevention (v` + Version + `)
+Analyze comments (open & resolved), inline suggestions, actual revision diffs, and Decision Records across
+one or more historical Google Docs to extract a reusable, 3-pillar WritingProfile (JSON / Markdown):
+  1. Recurrence Prevention Patterns (writer habits & weaknesses with avoidance rules and grounded evidence)
+  2. Reviewer Criteria (what reviewers emphasize and typical correction patterns)
+  3. Preserved Author Style (intentional voice traits to respect and NOT overwrite)
+
+USAGE:
+  gdocumentor profile -d <docId1> [-d <docId2> ...] [flags]
+  gdocumentor profile -d <docId1>,<docId2> -o writing_profile.json [-l ja]
+
+FLAGS:
+  -d, --doc-id <id|url>       Historical Google Doc ID/URL (comma-separated, repeated -d, or positional args)
+  -o, --output <path>         Save profile to a local file (.json or .md)
+      --profile-format <fmt>  Output format: "json" (default), "md", or "both"
+      --max-revisions <N>     Max Drive revisions sampled per doc for diff extraction (default: 5; 0 skips)
+      --author <name>         Optional author identity hint to distinguish writer from reviewers
+      --reviewer <name>       Optional reviewer name filter
+      --exclude-ai-comments   Exclude DocuMentor AI's own signature comments/suggestions
+      --fail-fast             Abort immediately if any document fails (default: warn and continue)
+      --tab-id <id>           Limit extraction to a specific tab (default: all non-summary tabs)
+  -l, --lang <code>           Output language ("en", "ja", etc.)
+      --model <name>          Gemini model override
+      --json                  Emit pure JSON (pipe directly into 'gdocumentor proofread --profile -')
+
+EXAMPLES:
+  # 1. Extract a reusable JSON + Markdown profile from multiple past Google Docs
+  gdocumentor profile -d "<DOC_1>,<DOC_2>" --profile-format both -o writing_profile.json -l ja
+
+  # 2. Apply a saved profile to prevent recurring mistakes on a new Google Doc (or local file with --no-auth)
+  gdocumentor advise --profile writing_profile.json -d "<TARGET_DOC>" -l ja
+  gdocumentor proofread --no-auth --profile writing_profile.json -i draft.md -o review.md -l ja
+
+  # 3. Unix pipeline (Feature A -> Feature B in one command)
+  gdocumentor profile -d "<DOC_1>,<DOC_2>" --json | gdocumentor proofread --profile - -d "<TARGET_DOC>" -l ja
+
+  # 4. Native 1-step chain (extract, optionally save profile, and review target Docs in one run)
+  gdocumentor proofread --learn-from "<DOC_1>,<DOC_2>" --save-profile profile.json -d "<TARGET_DOC>" -l ja
 `
 	fmt.Fprint(w, text)
 }

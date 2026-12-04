@@ -175,7 +175,7 @@ func handleMCPRequest(ctx context.Context, req jsonRPCRequest, overrides *mcpSer
 					"name":    "gdocumentor",
 					"version": Version,
 				},
-				"instructions": "Always call these gdocumentor MCP tools (gdocumentor_proofread, gdocumentor_summary, gdocumentor_inspect, gdocumentor_draft, gdocumentor_edit, gdocumentor_manage) via call_mcp_tool by default. Do NOT run the gdocumentor CLI binary via shell commands UNLESS the user's prompt explicitly instructs you to use gdocumentor as a CLI tool rather than as an MCP server (in which case the CLI tool uses GEMINI_API_KEY). Always pass workDir (set to the user's current workspace directory) so relative paths in inputs, targets, rules, outputPath, and Markdown images resolve inside the user's workspace. IMPORTANT — HOST-AI (AGENT-SIDE LLM) EXECUTION IN MCP MODE: When invoked as an MCP server, gdocumentor does NOT call an internal Gemini API (GEMINI_API_KEY is NOT required); instead, YOU (the AI agent) generate the proofreading suggestions, learning summary, or draft using your own LLM! For gdocumentor_proofread, you can use either: (A) 1-Step Fast Path (for local files): read the target file(s) (and any rules/images) with read_file, generate the aiResult JSON ({ overallFeedback, learningSummary: { revisionsDigest, weakPointsAndHabits, actionableTips }, existingSuggestionsNote, suggestions: [{ originalText, suggestedText, category, reason, learningPoint }], elementSuggestions: [{ targetId, category, suggestion, reason, learningPoint }] }) where each originalText is an exact single-line substring from the target text, and pass aiResult directly in a single gdocumentor_proofread call; OR (B) 2-Step Universal Path (for existing Google Docs docId, remote URLs, PDFs/DOCX, or --auto-deps): first call gdocumentor_proofread without aiResult (or with prepareOnly: true) to receive preparedContext (documentId, editableBlocks, tables, visualElements, coachingPrompt, expectedJsonSchema), generate aiResult using your own LLM, and call gdocumentor_proofread a second time with docId, skipDocInsert: true, and aiResult! Similarly, pass aiSummaryResult to gdocumentor_summary and generatedDraft to gdocumentor_draft.",
+				"instructions": "Always call these gdocumentor MCP tools (gdocumentor_proofread, gdocumentor_profile, gdocumentor_summary, gdocumentor_inspect, gdocumentor_draft, gdocumentor_edit, gdocumentor_manage) via call_mcp_tool by default. Do NOT run the gdocumentor CLI binary via shell commands UNLESS the user's prompt explicitly instructs you to use gdocumentor as a CLI tool rather than as an MCP server (in which case the CLI tool uses GEMINI_API_KEY). Always pass workDir (set to the user's current workspace directory) so relative paths in inputs, targets, rules, profile, outputPath, and Markdown images resolve inside the user's workspace. IMPORTANT — HOST-AI (AGENT-SIDE LLM) EXECUTION IN MCP MODE: When invoked as an MCP server, gdocumentor does NOT call an internal Gemini API (GEMINI_API_KEY is NOT required); instead, YOU (the AI agent) generate the proofreading suggestions, writing profile, learning summary, or draft using your own LLM! For gdocumentor_profile (Feature A — extract recurring patterns, reviewer criteria & preserved author style from 1+ historical Google Docs), call gdocumentor_profile with docIds (or docId) to receive preparedContext (distilled comments, suggestions, revision diffs, coachingPrompt, expectedJsonSchema), generate aiProfileResult with your own LLM, and either call gdocumentor_profile again with aiProfileResult (+ outputPath/profileFormat to save) or pass it directly to gdocumentor_proofread as writingProfile (or profile: <path>) for recurrence-prevention coaching! For gdocumentor_proofread, you can use either: (A) 1-Step Fast Path (for local files): read the target file(s) (and any rules/profile/images) with read_file, generate the aiResult JSON, and pass aiResult directly in a single gdocumentor_proofread call; OR (B) 2-Step Universal Path (for existing Google Docs docId, remote URLs, PDFs/DOCX, or --auto-deps): first call gdocumentor_proofread without aiResult (or with prepareOnly: true) to receive preparedContext, generate aiResult using your own LLM, and call gdocumentor_proofread a second time with docId, skipDocInsert: true, and aiResult! Similarly, pass aiSummaryResult to gdocumentor_summary and generatedDraft to gdocumentor_draft.",
 			},
 		}
 
@@ -286,8 +286,10 @@ func handleMCPToolCall(ctx context.Context, req jsonRPCRequest, overrides *mcpSe
 
 	toolName := strings.TrimSpace(callParams.Name)
 	switch toolName {
-	case "gdocumentor_proofread", "proofread":
+	case "gdocumentor_proofread", "proofread", "advise":
 		opts.Command = "proofread"
+	case "gdocumentor_profile", "profile", "learn":
+		opts.Command = "profile"
 	case "gdocumentor_summary", "summary":
 		opts.Command = "summary"
 	case "gdocumentor_inspect", "inspect":
@@ -325,7 +327,7 @@ func handleMCPToolCall(ctx context.Context, req jsonRPCRequest, overrides *mcpSe
 		}
 		if overrides.GeminiBaseURL != "" {
 			opts.GeminiBaseURL = overrides.GeminiBaseURL
-			if !opts.PrepareOnly && !opts.UseAgentAI && opts.AIResult == nil && opts.AISummaryResult == nil && strings.TrimSpace(opts.GeneratedDraft) == "" {
+			if !opts.PrepareOnly && !opts.UseAgentAI && opts.AIResult == nil && opts.AISummaryResult == nil && opts.AIProfileResult == nil && strings.TrimSpace(opts.GeneratedDraft) == "" {
 				opts.UseInternalGemini = true
 			}
 		}
@@ -393,7 +395,29 @@ func mcpToolDefinitions() []map[string]any {
 				"properties": map[string]any{
 					"workDir": map[string]any{
 						"type":        "string",
-						"description": "Base working directory for resolving relative paths in inputs, targets, contexts, rules, and outputPath (set this to the user's active workspace directory).",
+						"description": "Base working directory for resolving relative paths in inputs, targets, contexts, rules, profile, and outputPath (set this to the user's active workspace directory).",
+					},
+					"profile": map[string]any{
+						"type":        "string",
+						"description": "Path to a WritingProfile JSON or Markdown file generated by gdocumentor_profile for recurrence-prevention coaching.",
+					},
+					"writingProfile": map[string]any{
+						"type":        "object",
+						"description": "Inline WritingProfile JSON object (alternative to profile file path) to prioritize recurrence-risk detection and preserve author style.",
+					},
+					"learnFrom": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional list of historical Google Doc IDs/URLs for 1-step profile extraction + proofreading (requires useInternalGemini: true; in Host-AI mode call gdocumentor_profile first).",
+					},
+					"saveProfile": map[string]any{
+						"type":        "string",
+						"description": "Optional file path to save the extracted WritingProfile when learnFrom is used.",
+					},
+					"docIds": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional list of multiple target Google Doc IDs/URLs to proofread in batch (requires useInternalGemini: true; in Host-AI 2-step mode pass a single docId per call).",
 					},
 					"inputs": map[string]any{
 						"type":        "array",
@@ -931,6 +955,89 @@ func mcpToolDefinitions() []map[string]any {
 			},
 		},
 		{
+			"name":        "gdocumentor_profile",
+			"description": "Extract a structured 3-pillar Writing & Review Profile (Recurrence Prevention Patterns, Reviewer Criteria, and Preserved Author Style + Self-Check Checklist) from 1 or more historical Google Docs by analyzing pending suggestions, open & resolved Drive comments/replies, actual revision diffs, and local Decision Records. HOST-AI EXECUTION (0 INTERNAL GEMINI TOKENS): In MCP mode, call gdocumentor_profile first with docIds (or docId) to receive preparedContext (distilled review history, coachingPrompt, expectedJsonSchema), synthesize the WritingProfile JSON with your own LLM, and either call gdocumentor_profile again with aiProfileResult (+ outputPath/profileFormat) to save it, or pass it straight to gdocumentor_proofread as writingProfile.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"workDir": map[string]any{
+						"type":        "string",
+						"description": "Base working directory for resolving relative outputPath.",
+					},
+					"docId": map[string]any{
+						"type":        "string",
+						"description": "Single Google Document ID or URL (or comma-separated list).",
+					},
+					"docIds": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "List of Google Document IDs or URLs to analyze together.",
+					},
+					"tabId": map[string]any{
+						"type":        "string",
+						"description": "Optional target tab ID (if omitted, all non-summary tabs are analyzed).",
+					},
+					"maxRevisions": map[string]any{
+						"type":        "integer",
+						"description": "Max historical Drive revisions sampled per document for diff extraction (default: 5; 0 skips revision diffs).",
+					},
+					"profileFormat": map[string]any{
+						"type":        "string",
+						"enum":        []string{"json", "md", "both"},
+						"description": "Output file format when outputPath is specified ('json', 'md', or 'both').",
+					},
+					"author": map[string]any{
+						"type":        "string",
+						"description": "Optional author name/identity hint to distinguish writer from reviewers.",
+					},
+					"reviewer": map[string]any{
+						"type":        "string",
+						"description": "Optional reviewer name filter to focus on specific reviewer criteria.",
+					},
+					"excludeAiComments": map[string]any{
+						"type":        "boolean",
+						"description": "Exclude DocuMentor AI's own signature comments/suggestions and focus solely on human reviews.",
+					},
+					"failFast": map[string]any{
+						"type":        "boolean",
+						"description": "Abort immediately if any document fails to load (default: false — warn and continue).",
+					},
+					"lang": map[string]any{
+						"type":        "string",
+						"description": "Output language code (e.g. 'en', 'ja').",
+					},
+					"outputPath": map[string]any{
+						"type":        "string",
+						"description": "Optional local file path to save the WritingProfile (.json or .md).",
+					},
+					"prompt": map[string]any{
+						"type":        "string",
+						"description": "Optional custom extraction focus instructions.",
+					},
+					"persona": map[string]any{
+						"type":        "string",
+						"description": "Optional custom AI coach persona.",
+					},
+					"prepareOnly": map[string]any{
+						"type":        "boolean",
+						"description": "Return distilled historical evidence + coachingPrompt without calling Gemini API (0 tokens).",
+					},
+					"aiProfileResult": map[string]any{
+						"type":        "object",
+						"description": "Pre-generated WritingProfile JSON from the Host AI agent (Phase 2).",
+					},
+					"useInternalGemini": map[string]any{
+						"type":        "boolean",
+						"description": "Force internal Gemini API execution (requires GEMINI_API_KEY).",
+					},
+					"model": map[string]any{
+						"type":        "string",
+						"description": "Optional Gemini model override when useInternalGemini is true.",
+					},
+				},
+			},
+		},
+		{
 			"name":        "gdocumentor_manage",
 			"description": "Batch-manage a Google Document: create a new blank Google Document (createDoc), accept all pending inline suggestions (acceptAll), reject all pending inline suggestions (rejectAll), delete all active comment threads (deleteComments), reset the Coach Impact & Decision Record (resetRecord), or permanently delete the Google Document from Google Drive (deleteDoc).",
 			"inputSchema": map[string]any{
@@ -1028,6 +1135,22 @@ func mcpPromptDefinitions() []map[string]any {
 				{
 					"name":        "outputPath",
 					"description": "Local output Markdown file path (e.g. 'review_report.md')",
+					"required":    false,
+				},
+			},
+		},
+		{
+			"name":        "extract-writing-profile",
+			"description": "Extract a 3-pillar WritingProfile (recurrence patterns, reviewer criteria, preserved author style) from historical Google Docs and apply it to prevent recurring mistakes.",
+			"arguments": []map[string]any{
+				{
+					"name":        "docIds",
+					"description": "Comma-separated Google Document IDs or URLs with review history",
+					"required":    true,
+				},
+				{
+					"name":        "lang",
+					"description": "Output language ('en' or 'ja')",
 					"required":    false,
 				},
 			},

@@ -903,50 +903,89 @@ func (c *Client) ResetDocumentDecisionRecord(ctx context.Context, docID, tabID s
 
 // FormatLearningComment formats the educational reply attached to each inline suggestion card.
 func FormatLearningComment(item utf16idx.MatchedSuggestion, isJa bool) string {
+	recurrenceSuffix := formatRecurrenceBadge(item, isJa)
 	if isJa {
-		return strings.Join([]string{
-			fmt.Sprintf("【DocuMentor AI｜%s】", item.Category),
+		lines := []string{
+			fmt.Sprintf("【DocuMentor AI｜%s%s】", item.Category, recurrenceSuffix),
 			"💡 推敲の理由:",
 			item.Reason,
-			"",
-			"🎓 学習ポイント:",
-			item.LearningPoint,
-		}, "\n")
+		}
+		if strings.TrimSpace(item.HistoricalEvidence) != "" {
+			lines = append(lines, "", "📜 過去の推敲履歴との関連:", strings.TrimSpace(item.HistoricalEvidence))
+		}
+		lines = append(lines, "", "🎓 学習ポイント:", item.LearningPoint)
+		return strings.Join(lines, "\n")
 	}
-	return strings.Join([]string{
-		fmt.Sprintf("[DocuMentor AI | %s]", item.Category),
+	lines := []string{
+		fmt.Sprintf("[DocuMentor AI | %s%s]", item.Category, recurrenceSuffix),
 		"💡 Reason for Revision:",
 		item.Reason,
-		"",
-		"🎓 Learning Point:",
-		item.LearningPoint,
-	}, "\n")
+	}
+	if strings.TrimSpace(item.HistoricalEvidence) != "" {
+		lines = append(lines, "", "📜 Historical Review Evidence:", strings.TrimSpace(item.HistoricalEvidence))
+	}
+	lines = append(lines, "", "🎓 Learning Point:", item.LearningPoint)
+	return strings.Join(lines, "\n")
 }
 
 // FormatHintComment formats the Socratic coaching hint anchored in Hint-Only Mode.
 func FormatHintComment(item utf16idx.MatchedSuggestion, isJa bool) string {
+	recurrenceSuffix := formatRecurrenceBadge(item, isJa)
 	if isJa {
-		return strings.Join([]string{
-			fmt.Sprintf("【DocuMentor AI｜💡 ヒントモード：%s】", item.Category),
+		lines := []string{
+			fmt.Sprintf("【DocuMentor AI｜💡 ヒントモード：%s%s】", item.Category, recurrenceSuffix),
 			fmt.Sprintf("🎯 対象箇所: 「%s」", item.OriginalText),
 			"",
 			"💡 見直しの理由（問題点）:",
 			item.Reason,
-			"",
-			"🎓 推敲のヒント（自分で書き直してみましょう！）:",
-			item.LearningPoint,
-		}, "\n")
+		}
+		if strings.TrimSpace(item.HistoricalEvidence) != "" {
+			lines = append(lines, "", "📜 過去の推敲履歴との関連:", strings.TrimSpace(item.HistoricalEvidence))
+		}
+		lines = append(lines, "", "🎓 推敲のヒント（自分で書き直してみましょう！）:", item.LearningPoint)
+		return strings.Join(lines, "\n")
 	}
-	return strings.Join([]string{
-		fmt.Sprintf("[DocuMentor AI | 💡 Hint Mode: %s]", item.Category),
+	lines := []string{
+		fmt.Sprintf("[DocuMentor AI | 💡 Hint Mode: %s%s]", item.Category, recurrenceSuffix),
 		fmt.Sprintf("🎯 Flagged Phrase: %q", item.OriginalText),
 		"",
 		"💡 Issue to Check:",
 		item.Reason,
-		"",
-		"🎓 Coaching Hint (Try Rewriting Yourself!):",
-		item.LearningPoint,
-	}, "\n")
+	}
+	if strings.TrimSpace(item.HistoricalEvidence) != "" {
+		lines = append(lines, "", "📜 Historical Review Evidence:", strings.TrimSpace(item.HistoricalEvidence))
+	}
+	lines = append(lines, "", "🎓 Coaching Hint (Try Rewriting Yourself!):", item.LearningPoint)
+	return strings.Join(lines, "\n")
+}
+
+func formatRecurrenceBadge(item utf16idx.MatchedSuggestion, isJa bool) string {
+	risk := strings.ToLower(strings.TrimSpace(item.RecurrenceRisk))
+	patID := strings.TrimSpace(item.ProfilePatternID)
+	if risk == "" && patID == "" {
+		return ""
+	}
+	var parts []string
+	if risk != "" {
+		if isJa {
+			label := "再発リスク:" + strings.ToUpper(risk)
+			switch risk {
+			case "high":
+				label = "⚠️ 再発リスク高"
+			case "medium":
+				label = "⚠️ 再発リスク中"
+			case "low":
+				label = "再発リスク低"
+			}
+			parts = append(parts, label)
+		} else {
+			parts = append(parts, "⚠️ Recurrence:"+strings.ToUpper(risk))
+		}
+	}
+	if patID != "" {
+		parts = append(parts, patID)
+	}
+	return " | " + strings.Join(parts, " ")
 }
 
 // FormatElementComment formats the review comment anchored to a figure, chart, or table.

@@ -16,12 +16,13 @@ import (
 	"github.com/tanaikech/gdocumentor/internal/auth"
 	"github.com/tanaikech/gdocumentor/internal/gdocs"
 	"github.com/tanaikech/gdocumentor/internal/gemini"
+	"github.com/tanaikech/gdocumentor/internal/profile"
 	"github.com/tanaikech/gdocumentor/internal/utf16idx"
 	"github.com/tanaikech/gdocumentor/internal/workspace"
 )
 
 // Version is the semantic version of the DocuMentor AI Go CLI & Agent Skill.
-var Version = "1.1.0"
+var Version = "1.2.0"
 
 // Options holds all parsed CLI flags, subcommand settings, and Agent Skill JSON input parameters.
 type Options struct {
@@ -36,8 +37,9 @@ type Options struct {
 	RulesDir        string   `json:"rulesDir"`        // --rules-dir local RAG rule directory
 	DriveRAG        string   `json:"driveRag"`        // --drive-rag Google Drive folder/file ID or URL
 	Persona         string   `json:"persona"`         // --persona / --role custom AI persona & positioning
-	DocID           string   `json:"docId"`           // -d / --doc-id existing Google Doc ID or URL
-	Title           string   `json:"title"`           // --title title for newly created Google Doc
+	DocID           string   `json:"docId"`            // -d / --doc-id existing Google Doc ID or URL
+	DocIDs          []string `json:"docIds,omitempty"` // multiple -d / --doc-id values (comma-separated or repeated)
+	Title           string   `json:"title"`            // --title title for newly created Google Doc
 	ParentFolder    string   `json:"parentFolder"`    // --parent-folder Drive folder ID/URL for new Google Doc
 	TabID           string   `json:"tabId"`           // --tab-id target Google Docs tab ID
 	SummaryTab      bool     `json:"summaryTab"`      // --summary-tab / --summary-tag / --doc-summary: create/update Coaching Summary Tab in Google Docs
@@ -102,8 +104,24 @@ type Options struct {
 	BaseRevisionID    string                  `json:"baseRevisionId,omitempty"`    // --base-revision-id: optional Stage 1 revisionId from prepareOnly for 2-step concurrent re-anchoring
 	AIResult          *gemini.ProofreadResult `json:"aiResult,omitempty"`          // --ai-result: pre-generated ProofreadResult JSON from host AI agent
 	AISummaryResult   *gemini.SummaryResult   `json:"aiSummaryResult,omitempty"`   // --ai-summary-result: pre-generated SummaryResult JSON from host AI agent
+	AIProfileResult   *profile.WritingProfile `json:"aiProfileResult,omitempty"`   // --ai-profile-result: pre-generated WritingProfile JSON from host AI agent
 	GeneratedDraft    string                  `json:"generatedDraft,omitempty"`    // --generated-draft: pre-generated initial draft text from host AI agent
 	FromMCP           bool                    `json:"-"`                           // true when invoked via MCP server
+
+	// Writing Profile extraction (Feature A: profile) & recurrence-prevention review (Feature B: --profile / --learn-from)
+	ProfilePath       string                  `json:"profile,omitempty"`           // --profile <file.json|file.md|->: load WritingProfile for recurrence-prevention coaching
+	ProfileContent    string                  `json:"-"`                           // raw profile content read from stdin when --profile -
+	WritingProfile    *profile.WritingProfile `json:"writingProfile,omitempty"`    // inline WritingProfile JSON for MCP / --input-json
+	LearnFrom         []string                `json:"learnFrom,omitempty"`         // --learn-from <doc1,doc2>: 1-step extract profile then proofread target(s)
+	SaveProfilePath   string                  `json:"saveProfile,omitempty"`       // --save-profile <path>: save extracted profile during 1-step --learn-from run
+	ProfileFormat     string                  `json:"profileFormat,omitempty"`     // --profile-format <json|md|both>: output format for profile subcommand
+	MaxRevisions      int                     `json:"maxRevisions,omitempty"`      // --max-revisions <N>: max historical revisions sampled per doc (default 5; 0 skips)
+	HasMaxRevisions   bool                    `json:"-"`                           // true if --max-revisions was explicitly provided
+	AuthorFilter      string                  `json:"author,omitempty"`            // --author <name>: optional author identity hint for profile extraction
+	ReviewerFilter    string                  `json:"reviewer,omitempty"`          // --reviewer <name>: optional reviewer filter hint for profile extraction
+	ExcludeAIComments bool                    `json:"excludeAiComments,omitempty"` // --exclude-ai-comments: exclude DocuMentor AI's own signature comments/suggestions
+	FailFast          bool                    `json:"failFast,omitempty"`          // --fail-fast: abort multi-doc processing on first error instead of warn-and-continue
+	LoadedProfile     *profile.LoadedProfile  `json:"-"`                           // internal pre-loaded profile passed across multi-doc proofread iterations
 
 	// Multi-Agent Setup / Installer options (setup subcommand)
 	SetupAll    bool   `json:"all,omitempty"`        // -a / --all / --install-all: target all supported AI agents
@@ -155,6 +173,24 @@ func ParseArgs(args []string) (*Options, error) {
 			if len(args) == 0 && opts.Command != "mcp" {
 				opts.ShowHelp = true
 				opts.HelpTopic = opts.Command
+				return opts, nil
+			}
+		case "profile", "learn", "extract-profile":
+			opts.Command = "profile"
+			explicitCommand = true
+			args = args[1:]
+			if len(args) == 0 {
+				opts.ShowHelp = true
+				opts.HelpTopic = "profile"
+				return opts, nil
+			}
+		case "advise":
+			opts.Command = "proofread"
+			explicitCommand = true
+			args = args[1:]
+			if len(args) == 0 {
+				opts.ShowHelp = true
+				opts.HelpTopic = "proofread"
 				return opts, nil
 			}
 		case "setup", "install-agent", "install-mcp", "install-skill":
@@ -295,12 +331,99 @@ func ParseArgs(args []string) (*Options, error) {
 				return nil, err
 			}
 			opts.Persona = v
-		case "-d", "--doc-id", "--doc":
+		case "-d", "--doc-id", "--doc", "--docs":
 			v, err := nextVal()
 			if err != nil {
 				return nil, err
 			}
-			opts.DocID = v
+			parts := splitCommaOrKeep(v)
+			opts.DocIDs = append(opts.DocIDs, parts...)
+			if len(opts.DocIDs) == 1 {
+				opts.DocID = opts.DocIDs[0]
+			} else if len(opts.DocIDs) > 1 {
+				opts.DocID = opts.DocIDs[0]
+			}
+		case "--profile":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.ProfilePath = strings.TrimSpace(v)
+		case "--learn-from":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.LearnFrom = append(opts.LearnFrom, splitCommaOrKeep(v)...)
+		case "--save-profile":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.SaveProfilePath = strings.TrimSpace(v)
+		case "--profile-format":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.ProfileFormat = strings.ToLower(strings.TrimSpace(v))
+		case "--max-revisions":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			n, convErr := strconv.Atoi(strings.TrimSpace(v))
+			if convErr != nil || n < 0 {
+				return nil, fmt.Errorf("invalid --max-revisions %q: must be a non-negative integer", v)
+			}
+			opts.MaxRevisions = n
+			opts.HasMaxRevisions = true
+		case "--author":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.AuthorFilter = strings.TrimSpace(v)
+		case "--reviewer":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.ReviewerFilter = strings.TrimSpace(v)
+		case "--exclude-ai-comments":
+			if hasInlineVal {
+				opts.ExcludeAIComments = parseBoolStr(flagVal, true)
+			} else {
+				opts.ExcludeAIComments = true
+			}
+		case "--fail-fast":
+			if hasInlineVal {
+				opts.FailFast = parseBoolStr(flagVal, true)
+			} else {
+				opts.FailFast = true
+			}
+		case "--ai-profile-result":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			raw := strings.TrimSpace(v)
+			if after, ok := strings.CutPrefix(raw, "@"); ok {
+				fp := after
+				if !filepath.IsAbs(fp) && strings.TrimSpace(opts.WorkDir) != "" {
+					fp = filepath.Join(opts.WorkDir, fp)
+				}
+				b, rErr := os.ReadFile(fp)
+				if rErr != nil {
+					return nil, fmt.Errorf("failed to read --ai-profile-result file %q: %w", fp, rErr)
+				}
+				raw = string(b)
+			}
+			var res profile.WritingProfile
+			if uErr := json.Unmarshal([]byte(raw), &res); uErr != nil {
+				return nil, fmt.Errorf("failed to parse --ai-profile-result JSON: %w", uErr)
+			}
+			opts.AIProfileResult = &res
 		case "--title":
 			v, err := nextVal()
 			if err != nil {
@@ -973,6 +1096,17 @@ func ParseArgs(args []string) (*Options, error) {
 	opts.RulesDir = workspace.NormalizeCrossPlatformPath(opts.RulesDir)
 	opts.InsertImage = workspace.NormalizeCrossPlatformPath(opts.InsertImage)
 	opts.WithImage = workspace.NormalizeCrossPlatformPath(opts.WithImage)
+	if opts.ProfilePath != "-" {
+		opts.ProfilePath = workspace.NormalizeCrossPlatformPath(opts.ProfilePath)
+	}
+	opts.SaveProfilePath = workspace.NormalizeCrossPlatformPath(opts.SaveProfilePath)
+	// Bidirectionally normalize DocID <-> DocIDs
+	if strings.TrimSpace(opts.DocID) != "" && len(opts.DocIDs) == 0 {
+		opts.DocIDs = splitCommaOrKeep(opts.DocID)
+	}
+	if len(opts.DocIDs) > 0 && strings.TrimSpace(opts.DocID) == "" {
+		opts.DocID = opts.DocIDs[0]
+	}
 	for idx, inp := range opts.Inputs {
 		if inp != "-" {
 			opts.Inputs[idx] = workspace.NormalizeCrossPlatformPath(inp)
@@ -1044,9 +1178,10 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return ExecuteSetup(ctx, opts, stdout, stderr)
 	}
 
-	// Read from stdin when '-' is passed, or when stdin is piped/redirected (pipe '|', here-string '<<<',
-	// here-document '<<EOF', or file redirect '< file').
-	if opts.StdinContent == "" && stdin != nil {
+	// Read from stdin when '-' is passed (for -i - or --profile -), or when stdin is piped/redirected.
+	// Guard --profile - strictly so piped profile JSON is NEVER misread as target manuscript text (StdinContent).
+	profileFromStdin := strings.TrimSpace(opts.ProfilePath) == "-"
+	if stdin != nil {
 		hasDash := false
 		hasFileInputs := false
 		for _, inp := range opts.Inputs {
@@ -1056,29 +1191,44 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 				hasFileInputs = true
 			}
 		}
-		isPureDeleteOrImageEdit := opts.Command == "edit" &&
-			(opts.DeleteDoc || opts.ClearBody || opts.DeleteRange != "" || opts.DeleteText != "" ||
-				opts.InsertImage != "" || opts.ReplaceImage != "" || opts.ResizeImage != "" || opts.DeleteImage != "") &&
-			!opts.HasEditText && !opts.HasReplace && opts.ReplaceRange == "" && !opts.ReplaceBody && opts.FindText == ""
 
-		shouldAutoReadStdin := false
-		if isPipedStdin(stdin) {
-			switch opts.Command {
-			case "edit":
-				if !isPureDeleteOrImageEdit && !opts.HasEditText && !hasFileInputs {
-					shouldAutoReadStdin = true
-				}
-			case "proofread":
-				if !hasFileInputs && len(opts.Targets) == 0 && opts.DocID == "" {
-					shouldAutoReadStdin = true
-				}
-			}
+		if profileFromStdin && hasDash {
+			return emitError(stdout, stderr, opts.JSONOutput, errors.New("cannot read both target input (-i -) and --profile - from stdin simultaneously"))
 		}
 
-		if hasDash || shouldAutoReadStdin {
-			data, readErr := io.ReadAll(stdin)
-			if readErr == nil && len(data) > 0 {
-				opts.StdinContent = string(data)
+		if profileFromStdin {
+			if opts.ProfileContent == "" {
+				data, readErr := io.ReadAll(stdin)
+				if readErr != nil {
+					return emitError(stdout, stderr, opts.JSONOutput, fmt.Errorf("failed to read --profile from stdin: %w", readErr))
+				}
+				opts.ProfileContent = string(data)
+			}
+		} else if opts.StdinContent == "" {
+			isPureDeleteOrImageEdit := opts.Command == "edit" &&
+				(opts.DeleteDoc || opts.ClearBody || opts.DeleteRange != "" || opts.DeleteText != "" ||
+					opts.InsertImage != "" || opts.ReplaceImage != "" || opts.ResizeImage != "" || opts.DeleteImage != "") &&
+				!opts.HasEditText && !opts.HasReplace && opts.ReplaceRange == "" && !opts.ReplaceBody && opts.FindText == ""
+
+			shouldAutoReadStdin := false
+			if isPipedStdin(stdin) {
+				switch opts.Command {
+				case "edit":
+					if !isPureDeleteOrImageEdit && !opts.HasEditText && !hasFileInputs {
+						shouldAutoReadStdin = true
+					}
+				case "proofread":
+					if !hasFileInputs && len(opts.Targets) == 0 && opts.DocID == "" && len(opts.DocIDs) == 0 {
+						shouldAutoReadStdin = true
+					}
+				}
+			}
+
+			if hasDash || shouldAutoReadStdin {
+				data, readErr := io.ReadAll(stdin)
+				if readErr == nil && len(data) > 0 {
+					opts.StdinContent = string(data)
+				}
 			}
 		}
 	}
@@ -1101,9 +1251,17 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 // ExecuteOptions runs the core DocuMentor AI pipeline according to opts and returns the structured CLIOutput.
 func ExecuteOptions(ctx context.Context, opts *Options, stderr io.Writer) (*CLIOutput, error) {
+	// Bidirectionally normalize DocID <-> DocIDs (supports direct struct calls from MCP / tests)
+	if strings.TrimSpace(opts.DocID) != "" && len(opts.DocIDs) == 0 {
+		opts.DocIDs = splitCommaOrKeep(opts.DocID)
+	}
+	if len(opts.DocIDs) > 0 && strings.TrimSpace(opts.DocID) == "" {
+		opts.DocID = opts.DocIDs[0]
+	}
+
 	isAgentMode := opts.PrepareOnly || opts.UseAgentAI ||
 		(opts.FromMCP && !opts.UseInternalGemini) ||
-		opts.AIResult != nil || opts.AISummaryResult != nil || strings.TrimSpace(opts.GeneratedDraft) != ""
+		opts.AIResult != nil || opts.AISummaryResult != nil || opts.AIProfileResult != nil || strings.TrimSpace(opts.GeneratedDraft) != ""
 
 	resolvedModel := gemini.ResolveModelName(opts.Model)
 	if isAgentMode && strings.TrimSpace(opts.Model) == "" {
@@ -1136,6 +1294,7 @@ func ExecuteOptions(ctx context.Context, opts *Options, stderr io.Writer) (*CLIO
 			NoAuth:         opts.NoAuth,
 			RequireGemini:  requireGemini,
 			RequireDrive:   requireDrive,
+			ReadOnly:       opts.Command == "profile" || opts.Command == "inspect",
 			SkipNetworkVal: skipNet,
 		})
 		if isAgentMode && checkRes.GeminiStatus == "BYPASSED" {
@@ -1159,14 +1318,25 @@ func ExecuteOptions(ctx context.Context, opts *Options, stderr io.Writer) (*CLIO
 	// Validate --no-auth / --local constraints honestly upfront
 	if opts.NoAuth {
 		switch opts.Command {
-		case "manage", "inspect", "summary", "edit":
+		case "manage", "inspect", "summary", "edit", "profile":
 			return nil, fmt.Errorf("subcommand %q operates on Google Docs and requires a Google OAuth2 Access Token (cannot be combined with --no-auth)", opts.Command)
 		}
-		if strings.TrimSpace(opts.DocID) != "" {
+		if strings.TrimSpace(opts.DocID) != "" || len(opts.DocIDs) > 0 {
 			return nil, errors.New("--doc-id (-d) requires a Google OAuth2 Access Token to access Google Docs API (cannot be combined with --no-auth)")
+		}
+		if len(opts.LearnFrom) > 0 {
+			return nil, errors.New("--learn-from requires a Google OAuth2 Access Token to access historical Google Docs (cannot be combined with --no-auth)")
 		}
 		if strings.TrimSpace(opts.DriveRAG) != "" {
 			return nil, errors.New("--drive-rag requires a Google OAuth2 Access Token to access Google Drive API (use local/URL -r / --rules-dir with --no-auth)")
+		}
+	}
+
+	// Guard single-doc subcommands against silently dropping extra -d IDs
+	switch opts.Command {
+	case "edit", "manage", "inspect", "summary", "draft":
+		if len(opts.DocIDs) > 1 {
+			return nil, fmt.Errorf("subcommand %q accepts only a single --doc-id (-d), got %d documents", opts.Command, len(opts.DocIDs))
 		}
 	}
 	docsClient := gdocs.NewClient(authMgr)
@@ -1208,7 +1378,12 @@ func ExecuteOptions(ctx context.Context, opts *Options, stderr io.Writer) (*CLIO
 		return executeSummaryCommand(ctx, opts, docsClient, geminiClient, spin, resolvedModel, hintOnly, isJa)
 	}
 
-	// 4. Default: 'proofread' subcommand (New Document conversion/creation from local files OR Existing Google Doc review)
+	// 3.5. Handle 'profile' subcommand (Feature A: WritingProfile extraction from single/multiple Google Docs)
+	if opts.Command == "profile" {
+		return executeProfileCommand(ctx, opts, docsClient, geminiClient, spin, resolvedModel, hintOnly, isJa)
+	}
+
+	// 4. Default: 'proofread' / 'advise' subcommand (New Document conversion/creation from local files OR Existing Google Doc(s) review)
 	return executeProofreadCommand(ctx, opts, docsClient, geminiClient, spin, resolvedModel, hintOnly, isJa)
 }
 
@@ -2156,6 +2331,86 @@ func executeProofreadCommand(
 	hintOnly bool,
 	isJa bool,
 ) (*CLIOutput, error) {
+	// Resolve WritingProfile (Feature B: --profile / inline writingProfile / --learn-from 1-step chain)
+	loadedProf := opts.LoadedProfile
+	profileSrc := ""
+	var savedProfilePaths []string
+	if loadedProf != nil {
+		profileSrc = loadedProf.SourcePath
+	} else {
+		var pErr error
+		loadedProf, profileSrc, savedProfilePaths, pErr = resolveLoadedProfile(ctx, opts, docsClient, geminiClient, spin, resolvedModel, isJa)
+		if pErr != nil {
+			return nil, pErr
+		}
+	}
+
+	hasLocalInputs := len(opts.Inputs) > 0 || len(opts.Targets) > 0 || strings.TrimSpace(opts.StdinContent) != ""
+
+	// Multi-document Google Docs proofreading (e.g. `gdocumentor proofread --profile p.json -d doc1,doc2`)
+	if !hasLocalInputs && len(opts.DocIDs) > 1 {
+		if opts.PrepareOnly || opts.UseAgentAI || geminiClient == nil {
+			return nil, errors.New("multi-document proofread (-d doc1,doc2) is not supported in 2-step Host-AI prepareOnly mode; pass a single docId per MCP call")
+		}
+		var batchResults []*CLIOutput
+		var docErrors []gdocs.MultiDocHistoryError
+		for _, targetID := range opts.DocIDs {
+			subOpts := *opts
+			subOpts.DocID = targetID
+			subOpts.DocIDs = []string{targetID}
+			subOpts.LearnFrom = nil
+			subOpts.ProfilePath = ""
+			subOpts.ProfileContent = ""
+			subOpts.WritingProfile = nil
+			subOpts.LoadedProfile = loadedProf
+			subOut, subErr := executeProofreadCommand(ctx, &subOpts, docsClient, geminiClient, spin, resolvedModel, hintOnly, isJa)
+			if subErr != nil {
+				if opts.FailFast {
+					return nil, fmt.Errorf("proofread failed for document %q: %w", targetID, subErr)
+				}
+				docErrors = append(docErrors, gdocs.MultiDocHistoryError{
+					DocumentID: gdocs.ExtractDocumentID(targetID),
+					Error:      subErr.Error(),
+				})
+				continue
+			}
+			if subOut != nil {
+				batchResults = append(batchResults, subOut)
+			}
+		}
+		if len(batchResults) == 0 {
+			if len(docErrors) > 0 {
+				return nil, fmt.Errorf("proofread failed for all %d target document(s); first error (%s): %s", len(opts.DocIDs), docErrors[0].DocumentID, docErrors[0].Error)
+			}
+			return nil, errors.New("no target Google Documents were processed")
+		}
+		totalApplied, totalText, totalEl := 0, 0, 0
+		for _, r := range batchResults {
+			totalApplied += r.AppliedSuggestionsCount
+			totalText += r.AppliedTextSuggestionsCount
+			totalEl += r.AppliedElementCommentsCount
+		}
+		first := batchResults[0]
+		return &CLIOutput{
+			Success:                     true,
+			Command:                     "proofread",
+			Model:                       resolvedModel,
+			Mode:                        opts.Mode,
+			HintOnly:                    hintOnly,
+			Language:                    opts.Lang,
+			DocumentID:                  first.DocumentID,
+			DocumentURL:                 first.DocumentURL,
+			DocumentTitle:               first.DocumentTitle,
+			ProfileSource:               profileSrc,
+			ProfileOutputPaths:          savedProfilePaths,
+			AppliedSuggestionsCount:     totalApplied,
+			AppliedTextSuggestionsCount: totalText,
+			AppliedElementCommentsCount: totalEl,
+			BatchResults:                batchResults,
+			DocErrors:                   docErrors,
+		}, nil
+	}
+
 	if isJa {
 		spin.Start("Step 1/4: 対象ファイル・依存関係・RAG ルール・Google ドキュメントを並列解決中...")
 	} else {
@@ -2163,7 +2418,6 @@ func executeProofreadCommand(
 	}
 
 	docID := gdocs.ExtractDocumentID(opts.DocID)
-	hasLocalInputs := len(opts.Inputs) > 0 || len(opts.Targets) > 0 || strings.TrimSpace(opts.StdinContent) != ""
 	localRangeSpec := opts.RangeSpec
 	if !hasLocalInputs {
 		localRangeSpec = ""
@@ -2492,6 +2746,9 @@ func executeProofreadCommand(
 	var proofRes *gemini.ProofreadResult
 	if opts.AIResult != nil {
 		proofRes = opts.AIResult
+		if loadedProf != nil && loadedProf.Structured != nil {
+			proofRes.Suggestions = profile.ValidateAndSanitizeSuggestions(loadedProf.Structured, proofRes.Suggestions)
+		}
 		if isJa {
 			spin.Stop(fmt.Sprintf("Step 2/4: エージェントAIからテキスト提案 %d件、図表レビュー %d件を受領しました",
 				len(proofRes.Suggestions), len(proofRes.ElementSuggestions)))
@@ -2514,6 +2771,7 @@ func executeProofreadCommand(
 			CustomPrompt:       opts.Prompt,
 			HintOnly:           hintOnly,
 			IncludeResolved:    opts.IncludeResolved,
+			WritingProfile:     loadedProf,
 		})
 		var targetBlocks []utf16idx.EditableBlock
 		for _, b := range docData.EditableBlocks {
@@ -2606,6 +2864,7 @@ func executeProofreadCommand(
 			CustomPrompt:       opts.Prompt,
 			HintOnly:           hintOnly,
 			IncludeResolved:    opts.IncludeResolved,
+			WritingProfile:     loadedProf,
 		})
 		if err != nil {
 			return nil, err
@@ -2686,6 +2945,8 @@ func executeProofreadCommand(
 			AppliedElementCommentsCount: built.MatchedElementCount,
 			MatchedSuggestions:          built.MatchedItems,
 			MatchedElementSuggestions:   built.MatchedElementItems,
+			ProfileSource:               profileSrc,
+			ProfileOutputPaths:          savedProfilePaths,
 		}
 		if err := writeLocalProofreadReport(localOutPath, out, bundle, docData, usedDriveConversion, built, isJa); err != nil {
 			return nil, err
@@ -2761,6 +3022,8 @@ func executeProofreadCommand(
 		MatchedElementSuggestions:   finalMatchedElements,
 		RevisionControl:             applyRes.RevisionControl,
 		DecisionRecord:              applyRes.DecisionRecord,
+		ProfileSource:               profileSrc,
+		ProfileOutputPaths:          savedProfilePaths,
 	}
 	if opts.SummaryTab {
 		if isJa {
@@ -2853,6 +3116,9 @@ func applyJSONPresenceFlags(rawJSON []byte, opts *Options) {
 			if json.Unmarshal(rawVal, &b) == nil {
 				opts.UseAgentAI = b
 			}
+		}
+		if _, ok := rawMap["maxRevisions"]; ok {
+			opts.HasMaxRevisions = true
 		}
 	}
 }

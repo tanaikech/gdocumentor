@@ -1,12 +1,12 @@
 # ⚡ `gdocumentor` — One-Command Test Cookbook & Verification Guide (`TEST_COMMANDS.md`)
 
-**[⬅️ Back to Main `README.md`](README.md)** | **[🧪 Detailed 13-Scenario Testing Guide (`TESTING_GUIDE.md`)](TESTING_GUIDE.md)** | **[🤖 Agent Skill Spec (`skills/documentor-ai/SKILL.md`)](skills/documentor-ai/SKILL.md)**
+**[⬅️ Back to Main `README.md`](README.md)** | **[🧪 Detailed 14-Scenario Testing Guide (`TESTING_GUIDE.md`)](TESTING_GUIDE.md)** | **[🤖 Agent Skill Spec (`skills/documentor-ai/SKILL.md`)](skills/documentor-ai/SKILL.md)**
 
 ---
 
 ## Overview
 
-Because `gdocumentor` (`DocuMentor AI`) introduces a new paradigm—transforming Generative AI from a passive "ghostwriter" into an interactive **Writing & Code Review Coach**—this cookbook provides **21 copy-pasteable one-liner commands** together with **a clear checklist of what to verify in the terminal, generated local files, and Google Docs**, and **explicitly specifies for every command whether a Gemini API Key (`GEMINI_API_KEY`) and/or a Google Docs/Drive OAuth2 Access Token is required**.
+Because `gdocumentor` (`DocuMentor AI`) introduces a new paradigm—transforming Generative AI from a passive "ghostwriter" into an interactive **Writing & Code Review Coach**—this cookbook provides **25 copy-pasteable one-liner commands** together with **a clear checklist of what to verify in the terminal, generated local files, and Google Docs**, and **explicitly specifies for every command whether a Gemini API Key (`GEMINI_API_KEY`) and/or a Google Docs/Drive OAuth2 Access Token is required**.
 
 ### Key Design of This Cookbook
 - **One-Command Execution & Full Inspection**:
@@ -476,12 +476,81 @@ EOF
 
 ---
 
+### 22. Recurrence-Prevention Review on a Local File Using a Saved WritingProfile (`--no-auth --profile` — v1.2.0)
+- **🔑 Required Credentials:** **`GEMINI_API_KEY`: Required** (Standalone CLI mode) | **Google Docs / Drive OAuth2 Access Token: Not Required** (`--no-auth`).
+
+Creates a sample `WritingProfile` JSON in `/tmp/gdoc_profile22.json` and runs `gdocumentor advise --no-auth --profile` on `sample/sample_article.md`, prioritizing recurrence risks with historical evidence and generating a pre-submission self-check checklist in `/tmp/gdoc_cmd22.md`:
+```bash
+cat << 'EOF' > /tmp/gdoc_profile22.json
+{"schemaVersion":"1.0","summary":"Focus on conciseness and measurable claims while preserving practical analogies.","recurrencePatterns":[{"id":"RP-01","category":"Conciseness","title":"Vague filler modifiers","description":"Using vague intensifiers without quantitative backing.","severity":"high","frequency":3,"docCount":2,"avoidanceRule":"Replace vague modifiers with concrete numbers or conditions."}],"reviewerCriteria":[{"id":"RC-01","focusArea":"Precision","criterion":"Back performance claims with reproducible measurements.","priority":"high"}],"preservedAuthorStyle":[{"id":"AS-01","trait":"Clear technical narrative","description":"Direct, approachable developer tone.","doNotRewriteRule":"Preserve the author's approachable technical voice."}],"selfCheckChecklist":["Verify every performance claim cites concrete metrics.","Remove vague intensifiers."]}
+EOF
+./gdocumentor advise --no-auth --profile /tmp/gdoc_profile22.json -i sample/sample_article.md -o /tmp/gdoc_cmd22.md -l ja
+```
+
+- **✅ What to Verify**:
+  1. **Terminal Output & `/tmp/gdoc_cmd22.md`**:
+     - Suggestions matching `RP-01` or `RC-01` display `⚠️ 再発リスク` and `📜 過去の推敲履歴との関連` (and fabricated pattern IDs are deterministically stripped).
+     - The summary includes `✅ 執筆・提出前のセルフチェックリスト（プロファイル適用）`.
+- **🧹 Optional Cleanup**: `rm -f /tmp/gdoc_profile22.json /tmp/gdoc_cmd22.md`
+
+---
+
+### 23. Extract a 3-Pillar WritingProfile from Multiple Historical Google Docs (`profile` — JSON + Markdown, v1.2.0)
+- **🔑 Required Credentials:** **`GEMINI_API_KEY`: Required** (Standalone CLI mode) | **Google Docs / Drive OAuth2 Access Token: Required** (Docs + Drive scopes for comments & revision diffs).
+
+Extracts recurring writer habits (`recurrencePatterns`), reviewer standards (`reviewerCriteria`), and author voice traits (`preservedAuthorStyle`) from one or more Google Docs (`<DOC_ID_1>,<DOC_ID_2>`) and saves both JSON and Markdown profiles:
+```bash
+./gdocumentor profile -d "<DOC_ID_1>,<DOC_ID_2>" --max-revisions 5 --profile-format both -o /tmp/gdoc_profile23.json -l ja
+```
+
+- **✅ What to Verify**:
+  1. **Terminal Output**: Shows analyzed document count, comments (open + resolved), pending suggestions, revision diffs, and the 3 extracted pillars + self-check checklist.
+  2. **Generated Files**: Both `/tmp/gdoc_profile23.json` (canonical machine-readable schema) and `/tmp/gdoc_profile23.md` (human-readable Markdown report) are written cleanly.
+- **🧹 Optional Cleanup**: `rm -f /tmp/gdoc_profile23.json /tmp/gdoc_profile23.md`
+
+---
+
+### 24. End-to-End Pipeline (`profile --json | proofread --profile -`) & Native 1-Step Chain (`--learn-from`, v1.2.0)
+- **🔑 Required Credentials:** **`GEMINI_API_KEY`: Required** (Standalone CLI mode) | **Google Docs / Drive OAuth2 Access Token: Required**.
+
+Demonstrates both composable execution modes from historical Google Docs (`<HIST_DOC_1>,<HIST_DOC_2>`) to target Google Doc(s) (`<TARGET_DOC>`):
+```bash
+# Option A: Unix pipeline (Feature A -> stdin -> Feature B)
+./gdocumentor profile -d "<HIST_DOC_1>,<HIST_DOC_2>" --json | ./gdocumentor proofread --profile - -d "<TARGET_DOC>" --hint -l ja
+
+# Option B: Native 1-step command (extract + save profile + review target Doc in one run)
+./gdocumentor proofread --learn-from "<HIST_DOC_1>,<HIST_DOC_2>" --save-profile /tmp/gdoc_profile24.json -d "<TARGET_DOC>" --summary-tab -l ja
+```
+
+- **✅ What to Verify**:
+  1. Option A pipes `WritingProfile` JSON into `--profile -` without colliding with `stdin` target text, anchoring recurrence-risk hints on `<TARGET_DOC>`.
+  2. Option B extracts the profile, saves `/tmp/gdoc_profile24.json`, applies recurrence-prevention suggestions to `<TARGET_DOC>`, and updates the Coaching Summary Tab.
+- **🧹 Optional Cleanup**: `rm -f /tmp/gdoc_profile24.json`
+
+---
+
+### 25. MCP Server `gdocumentor_profile` & `gdocumentor_proofread` (0-Token Host-AI Handshake, v1.2.0)
+- **🔑 Required Credentials:** **`GEMINI_API_KEY`: Not Required** (`0` internal Gemini tokens) | **Google Docs / Drive OAuth2 Access Token: Not Required** (for `tools/list` & Phase 2 save).
+
+Verifies that `gdocumentor mcp` exposes all 7 tools (including `gdocumentor_profile`) and saves a Host-AI-generated `WritingProfile` without `GEMINI_API_KEY`:
+```bash
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"outputPath":"/tmp/gdoc_mcp25_profile.json","aiProfileResult":{"summary":"Host-AI synthesized profile","recurrencePatterns":[{"id":"RP-01","category":"Clarity","title":"Filler words","description":"Avoid vague adverbs","severity":"high","frequency":2,"docCount":2,"avoidanceRule":"Use concrete metrics"}],"reviewerCriteria":[],"preservedAuthorStyle":[],"selfCheckChecklist":["Check for vague adverbs"]}}}}\n' \
+  | env -u GEMINI_API_KEY ./gdocumentor mcp | jq -c '{id, tools: (.result.tools | map(.name)?), isError: .result.isError, saved: .result.structuredContent.profileOutputPaths}'
+```
+
+- **✅ What to Verify**:
+  1. Response `id: 1` lists all 7 MCP tools including `"gdocumentor_profile"`.
+  2. Response `id: 2` succeeds (`"isError": false`) with `GEMINI_API_KEY` completely unset and writes `/tmp/gdoc_mcp25_profile.json`.
+- **🧹 Optional Cleanup**: `rm -f /tmp/gdoc_mcp25_profile.json`
+
+---
+
 ## 🧹 Batch Cleanup Command for All Temporary Local Files
 
 To remove all temporary local Markdown/text files created in `/tmp` during Parts 1 and 2 at once:
 
 ```bash
-rm -f /tmp/gdoc_cmd*.md /tmp/gdoc_rag13.md /tmp/gdoc_mcp18.md /tmp/gdoc_dual19.md /tmp/gdoc_redir20.txt /tmp/gdoc_file20.txt
+rm -f /tmp/gdoc_cmd*.md /tmp/gdoc_rag13.md /tmp/gdoc_mcp18.md /tmp/gdoc_dual19.md /tmp/gdoc_redir20.txt /tmp/gdoc_file20.txt /tmp/gdoc_profile2*.json /tmp/gdoc_profile2*.md /tmp/gdoc_mcp25_profile.json
 ```
 
 ---

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tanaikech/gdocumentor/internal/gdocs"
+	"github.com/tanaikech/gdocumentor/internal/profile"
 	"github.com/tanaikech/gdocumentor/internal/workspace"
 )
 
@@ -30,6 +31,7 @@ type ProofreadPromptOptions struct {
 	CustomPrompt       string
 	HintOnly           bool
 	IncludeResolved    bool
+	WritingProfile     *profile.LoadedProfile // Optional WritingProfile for recurrence-prevention coaching (Feature B)
 }
 
 // SummaryPromptOptions contains all inputs for GenerateLearningSummaryFromExisting.
@@ -227,13 +229,18 @@ func (c *Client) GenerateProofreading(ctx context.Context, opts ProofreadPromptO
 		len(opts.ReferenceFiles) > 0,
 	)
 
+	profileSection := buildWritingProfileGuidanceSection(opts.WritingProfile, lang)
+	if profileSection != "" {
+		promptText = promptText + "\n\n" + profileSection
+	}
+
 	var parts []map[string]any
 	parts = append(parts, contextParts...)
 	parts = append(parts, map[string]any{"text": promptText})
 
 	genCfg := map[string]any{
 		"responseMimeType": "application/json",
-		"responseSchema":   buildProofreadResponseSchema(lang),
+		"responseSchema":   buildProofreadResponseSchema(lang, opts.WritingProfile != nil),
 	}
 	if SupportsTemperature(c.model) {
 		genCfg["temperature"] = 0.25
@@ -260,6 +267,9 @@ func (c *Client) GenerateProofreading(ctx context.Context, opts ProofreadPromptO
 			return nil, fmt.Errorf("Gemini ProofreadResult JSON was truncated at finishReason=MAX_TOKENS [model=%s]; try scoping a smaller range (-t / --range): %w", c.model, err)
 		}
 		return nil, fmt.Errorf("failed to parse Gemini ProofreadResult JSON: %w (raw: %s)", err, rawJSON)
+	}
+	if opts.WritingProfile != nil && opts.WritingProfile.Structured != nil {
+		result.Suggestions = profile.ValidateAndSanitizeSuggestions(opts.WritingProfile.Structured, result.Suggestions)
 	}
 	return &result, nil
 }
@@ -481,10 +491,13 @@ func BuildAgentProofreadPrompt(opts ProofreadPromptOptions) (string, map[string]
 		targetFilesBlock,
 		len(opts.ReferenceFiles) > 0,
 	)
+	if profileSection := buildWritingProfileGuidanceSection(opts.WritingProfile, lang); profileSection != "" {
+		promptText = promptText + "\n\n" + profileSection
+	}
 	if ragBlock != "" {
 		promptText = ragBlock + "\n\n" + promptText
 	}
-	return promptText, buildProofreadResponseSchema(lang)
+	return promptText, buildProofreadResponseSchema(lang, opts.WritingProfile != nil)
 }
 
 // BuildAgentSummaryPrompt builds the complete learning summary prompt and JSON response schema for a host AI agent
@@ -1058,7 +1071,7 @@ Note: Write all explanatory fields (`+"`overallFeedback`"+`, `+"`learningSummary
 %s`, personaHeader, resolvedNote, langDisplay, ragHeading, customBlock, existingSuggestionsSummary, existingCommentsSummary, resolvedReviewsSummary, annotatedText)
 }
 
-func buildProofreadResponseSchema(lang string) map[string]any {
+func buildProofreadResponseSchema(lang string, withProfile bool) map[string]any {
 	normLang := NormalizeLanguageCode(lang)
 	isJa := normLang == "ja"
 	langDisplay := LanguageDisplayName(normLang)
@@ -1094,6 +1107,82 @@ func buildProofreadResponseSchema(lang string) map[string]any {
 		descElLearn = "【必ず日本語で記述】データ可視化や表設計における学習ポイント（必ず日本語で記述すること）。"
 	}
 
+	learningSummaryProps := map[string]any{
+		"revisionsDigest": map[string]any{
+			"type":        "STRING",
+			"description": descDigest,
+		},
+		"weakPointsAndHabits": map[string]any{
+			"type": "ARRAY",
+			"items": map[string]any{
+				"type": "STRING",
+			},
+			"description": descHabits,
+		},
+		"actionableTips": map[string]any{
+			"type": "ARRAY",
+			"items": map[string]any{
+				"type": "STRING",
+			},
+			"description": descTips,
+		},
+	}
+	learningSummaryRequired := []string{"revisionsDigest", "weakPointsAndHabits", "actionableTips"}
+
+	suggestionProps := map[string]any{
+		"originalText": map[string]any{
+			"type":        "STRING",
+			"description": descOrig,
+		},
+		"suggestedText": map[string]any{
+			"type":        "STRING",
+			"description": descSug,
+		},
+		"category": map[string]any{
+			"type":        "STRING",
+			"description": descCat,
+		},
+		"reason": map[string]any{
+			"type":        "STRING",
+			"description": descReason,
+		},
+		"learningPoint": map[string]any{
+			"type":        "STRING",
+			"description": descLearn,
+		},
+	}
+
+	if withProfile {
+		descCheck := fmt.Sprintf("3–5 concrete pre-submission self-check checklist items tailored to this document and the author's historical recurrence patterns (in %s).", langDisplay)
+		descRisk := "Recurrence risk level compared to the loaded WritingProfile: 'high', 'medium', or 'low' (empty if unrelated to profile)."
+		descPatID := "Exact pattern ID from <writing_profile> (e.g., 'RP-01' or 'RC-01') if this suggestion prevents a recurring habit; leave empty if new."
+		descHist := fmt.Sprintf("Concise evidence citing how this same tendency was pointed out or revised in past documents from <writing_profile> (in %s).", langDisplay)
+		if isJa {
+			descCheck = "【必ず日本語で記述】過去の推敲プロファイルと今回の原稿を踏まえた、提出・公開前の具体的なセルフチェック項目（3〜5件）。"
+			descRisk = "読み込んだ執筆プロファイルに照らした再発リスク度: 'high'（高）, 'medium'（中）, 'low'（低）。該当しない場合は空文字。"
+			descPatID = "<writing_profile> に実在するパターンID（例: 'RP-01', 'RC-01'）。架空のIDは絶対に出力しないこと。"
+			descHist = "【必ず日本語で記述】過去の文書で同種の傾向がどう指摘・修正されたかの簡潔な根拠（<writing_profile> に基づく事実のみ）。"
+		}
+		learningSummaryProps["selfCheckChecklist"] = map[string]any{
+			"type":        "ARRAY",
+			"items":       map[string]any{"type": "STRING"},
+			"description": descCheck,
+		}
+		learningSummaryRequired = append(learningSummaryRequired, "selfCheckChecklist")
+		suggestionProps["recurrenceRisk"] = map[string]any{
+			"type":        "STRING",
+			"description": descRisk,
+		}
+		suggestionProps["profilePatternId"] = map[string]any{
+			"type":        "STRING",
+			"description": descPatID,
+		}
+		suggestionProps["historicalEvidence"] = map[string]any{
+			"type":        "STRING",
+			"description": descHist,
+		}
+	}
+
 	return map[string]any{
 		"type": "OBJECT",
 		"properties": map[string]any{
@@ -1102,28 +1191,9 @@ func buildProofreadResponseSchema(lang string) map[string]any {
 				"description": descOverall,
 			},
 			"learningSummary": map[string]any{
-				"type": "OBJECT",
-				"properties": map[string]any{
-					"revisionsDigest": map[string]any{
-						"type":        "STRING",
-						"description": descDigest,
-					},
-					"weakPointsAndHabits": map[string]any{
-						"type": "ARRAY",
-						"items": map[string]any{
-							"type": "STRING",
-						},
-						"description": descHabits,
-					},
-					"actionableTips": map[string]any{
-						"type": "ARRAY",
-						"items": map[string]any{
-							"type": "STRING",
-						},
-						"description": descTips,
-					},
-				},
-				"required": []string{"revisionsDigest", "weakPointsAndHabits", "actionableTips"},
+				"type":       "OBJECT",
+				"properties": learningSummaryProps,
+				"required":   learningSummaryRequired,
 			},
 			"existingSuggestionsNote": map[string]any{
 				"type":        "STRING",
@@ -1132,30 +1202,9 @@ func buildProofreadResponseSchema(lang string) map[string]any {
 			"suggestions": map[string]any{
 				"type": "ARRAY",
 				"items": map[string]any{
-					"type": "OBJECT",
-					"properties": map[string]any{
-						"originalText": map[string]any{
-							"type":        "STRING",
-							"description": descOrig,
-						},
-						"suggestedText": map[string]any{
-							"type":        "STRING",
-							"description": descSug,
-						},
-						"category": map[string]any{
-							"type":        "STRING",
-							"description": descCat,
-						},
-						"reason": map[string]any{
-							"type":        "STRING",
-							"description": descReason,
-						},
-						"learningPoint": map[string]any{
-							"type":        "STRING",
-							"description": descLearn,
-						},
-					},
-					"required": []string{"originalText", "suggestedText", "category", "reason", "learningPoint"},
+					"type":       "OBJECT",
+					"properties": suggestionProps,
+					"required":   []string{"originalText", "suggestedText", "category", "reason", "learningPoint"},
 				},
 			},
 			"elementSuggestions": map[string]any{

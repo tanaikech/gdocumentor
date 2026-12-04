@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,8 +55,9 @@ type Manager struct {
 	lastTokenSrc   string
 	quotaProject   string
 	quotaResolved  bool
-	httpClient     *http.Client
-	tokenInfoURL   string
+	httpClient       *http.Client
+	tokenInfoURL     string
+	retryBackoffBase time.Duration
 
 	// Hooks for unit testing
 	findDefaultCredentials func(ctx context.Context, scopes ...string) (*google.Credentials, error)
@@ -76,6 +78,7 @@ func NewManager(opts Options) *Manager {
 		opts:                   opts,
 		httpClient:             &http.Client{Timeout: 120 * time.Second},
 		tokenInfoURL:           "https://oauth2.googleapis.com/tokeninfo",
+		retryBackoffBase:       500 * time.Millisecond,
 		findDefaultCredentials: google.FindDefaultCredentials,
 		execCommand: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			resolvedName := resolveExecutablePath(name)
@@ -395,6 +398,74 @@ func (m *Manager) DoGoogleRequest(ctx context.Context, method, urlStr string, bo
 	return status, respBody, hdr, nil
 }
 
+// SetRetryBackoffBase overrides the base exponential backoff delay for DoGoogleGetWithRetry (primarily for unit tests).
+func (m *Manager) SetRetryBackoffBase(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retryBackoffBase = d
+}
+
+// DoGoogleGetWithRetry executes an idempotent HTTP GET request to a Google Workspace API endpoint,
+// retrying with exponential backoff (respecting Retry-After) on transient HTTP 429/500/502/503/504 responses.
+func (m *Manager) DoGoogleGetWithRetry(ctx context.Context, urlStr string) (int, []byte, http.Header, error) {
+	const maxRetries = 3
+	m.mu.Lock()
+	base := m.retryBackoffBase
+	m.mu.Unlock()
+	if base < 0 {
+		base = 0
+	}
+
+	var (
+		status   int
+		respBody []byte
+		hdr      http.Header
+		err      error
+	)
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			delay := base * time.Duration(1<<(attempt-1))
+			if hdr != nil {
+				if ra := strings.TrimSpace(hdr.Get("Retry-After")); ra != "" {
+					if secs, convErr := strconv.Atoi(ra); convErr == nil && secs > 0 && secs <= 30 {
+						delay = time.Duration(secs) * time.Second
+					}
+				}
+			}
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return 0, nil, nil, ctx.Err()
+				case <-timer.C:
+				}
+			}
+		}
+		status, respBody, hdr, err = m.DoGoogleRequest(ctx, http.MethodGet, urlStr, nil, "")
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, nil, nil, ctx.Err()
+			}
+			if attempt < maxRetries {
+				continue
+			}
+			return 0, nil, nil, err
+		}
+		if status == http.StatusTooManyRequests ||
+			status == http.StatusInternalServerError ||
+			status == http.StatusBadGateway ||
+			status == http.StatusServiceUnavailable ||
+			status == http.StatusGatewayTimeout {
+			if attempt < maxRetries {
+				continue
+			}
+		}
+		return status, respBody, hdr, nil
+	}
+	return status, respBody, hdr, err
+}
+
 func (m *Manager) doSingleRequest(ctx context.Context, method, urlStr string, bodyBytes []byte, contentType, token, quotaProj string) (int, []byte, http.Header, error) {
 	var bodyReader io.Reader
 	if bodyBytes != nil {
@@ -526,6 +597,7 @@ type AuthCheckOptions struct {
 	NoAuth         bool
 	RequireGemini  bool // false for 0-token subcommands (edit, manage, inspect)
 	RequireDrive   bool // true when operation requires Drive API scope (file conversion, --drive-rag, --delete-doc, --parent-folder)
+	ReadOnly       bool // true for read-only subcommands (profile, inspect) that can also work with .readonly scopes
 	SkipNetworkVal bool // true when running against a local mock server in tests
 }
 
@@ -612,15 +684,11 @@ func (m *Manager) CheckAuthStatus(ctx context.Context, opts AuthCheckOptions) Au
 	hasDocs := false
 	hasDrive := false
 	for _, sc := range scopes {
-		if sc == ScopeDocuments || sc == "https://www.googleapis.com/auth/documents.readonly" {
-			if sc == ScopeDocuments {
-				hasDocs = true
-			}
+		if sc == ScopeDocuments || (opts.ReadOnly && sc == "https://www.googleapis.com/auth/documents.readonly") {
+			hasDocs = true
 		}
-		if sc == ScopeDrive || sc == "https://www.googleapis.com/auth/drive.file" {
-			if sc == ScopeDrive {
-				hasDrive = true
-			}
+		if sc == ScopeDrive || (opts.ReadOnly && sc == "https://www.googleapis.com/auth/drive.readonly") {
+			hasDrive = true
 		}
 	}
 

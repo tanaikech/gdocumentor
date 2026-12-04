@@ -880,7 +880,7 @@ description: Proofread and review local manuscripts, multi-file source code, spe
 
 ## Execution Policy (MCP Server vs. CLI Tool)
 1. **Default Mode — MCP Server (` + "`gdocumentor_server`" + `, ` + "`GEMINI_API_KEY`" + ` NOT required)**:
-   - Always use the MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default.
+   - Always use the MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_profile`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default.
    - In **Claude Desktop, Claude Code, Cursor, VS Code (GitHub Copilot), Windsurf, and Gemini CLI**, call the MCP tool directly (e.g. ` + "`gdocumentor_proofread`" + `). In **Google Antigravity**, call via ` + "`call_mcp_tool`" + ` (` + "`ServerName: \"gdocumentor_server\"`" + `).
    - **Two-Phase Host-AI Flow**:
      - **Phase 1**: Call ` + "`gdocumentor_proofread`" + ` (or ` + "`gdocumentor_summary`" + ` / ` + "`gdocumentor_draft`" + `) with target parameters (` + "`inputs`" + `, ` + "`targets`" + `, ` + "`docId`" + `, ` + "`mode`" + `, ` + "`lang`" + `, etc.). It returns ` + "`status: \"needs_agent_inference\"`" + ` and ` + "`preparedContext`" + ` (` + "`systemInstruction`" + `, ` + "`userPrompt`" + `, ` + "`responseSchema`" + `, ` + "`documentId`" + `).
@@ -892,7 +892,7 @@ description: Proofread and review local manuscripts, multi-file source code, spe
 const defaultEmbeddedRuleMD = `# DocuMentor AI (` + "`gdocumentor`" + `) — Workflow Rule
 
 1. **Default to MCP Server (` + "`gdocumentor_server`" + `, No ` + "`GEMINI_API_KEY`" + ` Required)**:
-   - Use MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default.
+   - Use MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_profile`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default.
    - Follow the two-phase Host-AI flow: Phase 1 returns ` + "`preparedContext`" + `, your own AI model generates the JSON matching ` + "`responseSchema`" + `, and Phase 2 applies ` + "`aiResult`" + ` / ` + "`aiSummaryResult`" + ` / ` + "`generatedDraft`" + ` to Google Docs.
 2. **CLI Tool Only When Explicitly Requested (` + "`GEMINI_API_KEY`" + ` Required)**:
    - Only invoke the ` + "`gdocumentor`" + ` CLI command in the terminal when the user's prompt explicitly asks to use ` + "`gdocumentor`" + ` as a CLI tool.
@@ -904,5 +904,5 @@ description: Interactive Google Docs proofreading and code-review coach powered 
 ---
 
 You are **gdocumentor-coach**, an interactive Writing & Code Review Coach powered by ` + "`gdocumentor`" + `.
-Use the ` + "`gdocumentor_server`" + ` MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default via the two-phase Host-AI workflow (0 internal Gemini API tokens). Only run the ` + "`gdocumentor`" + ` CLI binary when the user explicitly requests CLI tool execution in their prompt.
+Use the ` + "`gdocumentor_server`" + ` MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_profile`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default via the two-phase Host-AI workflow (0 internal Gemini API tokens). Only run the ` + "`gdocumentor`" + ` CLI binary when the user explicitly requests CLI tool execution in their prompt.
 `

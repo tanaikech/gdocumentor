@@ -725,8 +725,40 @@ func (c *Client) FetchRawDocumentJSON(ctx context.Context, docID string) (map[st
 	if err != nil {
 		return nil, err
 	}
-	if status != http.StatusOK {
+	if status == http.StatusBadRequest {
 		status, body, _, err = c.authMgr.DoGoogleRequest(ctx, http.MethodGet, baseURL, nil, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("Google Docs API documents.get error (%d): %s", status, string(body))
+	}
+
+	var docJSON map[string]any
+	if err := json.Unmarshal(body, &docJSON); err != nil {
+		return nil, fmt.Errorf("failed to parse Google Docs JSON: %w", err)
+	}
+	return docJSON, nil
+}
+
+// FetchRawDocumentJSONWithRetry is an idempotent GET-with-backoff variant of FetchRawDocumentJSON
+// used during multi-document profile extraction to handle HTTP 429/503 gracefully.
+func (c *Client) FetchRawDocumentJSONWithRetry(ctx context.Context, docID string) (map[string]any, error) {
+	cleanID := ExtractDocumentID(docID)
+	if cleanID == "" {
+		return nil, errors.New("invalid Google Document ID")
+	}
+
+	baseURL := fmt.Sprintf("%s/documents/%s?includeTabsContent=true&suggestionsViewMode=SUGGESTIONS_INLINE", c.docsBaseURL, url.PathEscape(cleanID))
+	urlWithComments := baseURL + "&commentsViewMode=COMMENTS_VIEW_MODE_INCLUDED"
+
+	status, body, _, err := c.authMgr.DoGoogleGetWithRetry(ctx, urlWithComments)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusBadRequest {
+		status, body, _, err = c.authMgr.DoGoogleGetWithRetry(ctx, baseURL)
 		if err != nil {
 			return nil, err
 		}

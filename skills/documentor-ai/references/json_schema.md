@@ -278,3 +278,91 @@ When `gdocumentor_proofread`, `gdocumentor_summary`, or `gdocumentor_draft` is c
 }
 ```
 
+---
+
+## 4. Writing Profile Schema (`gdocumentor_profile` / `WritingProfile` v1.0, v1.2.0)
+
+`gdocumentor_profile` extracts a canonical 3-pillar `WritingProfile` from 1+ historical Google Docs (pending suggestions, open & resolved Drive comments/replies, sampled revision diffs via `exportLinks["text/plain"]`, and local Decision Records):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-04T02:00:00Z",
+  "lang": "ja",
+  "authorIdentity": "Kanshi",
+  "summary": "Executive summary of recurring patterns, reviewer focus areas, and preserved author style.",
+  "sourceDocuments": [
+    {
+      "docId": "1abc123...",
+      "title": "Draft 1",
+      "url": "https://docs.google.com/document/d/1abc123.../edit",
+      "commentCount": 12,
+      "resolvedCommentCount": 9,
+      "suggestionCount": 2,
+      "revisionDiffCount": 5,
+      "reviewers": ["Reviewer A"],
+      "commentsStatus": "ok",
+      "revisionsStatus": "ok"
+    }
+  ],
+  "extractionStats": {
+    "documentsAnalyzed": 2,
+    "totalComments": 20,
+    "totalSuggestions": 3,
+    "totalRevisionDiffs": 8,
+    "usedMapReduce": false,
+    "warnings": []
+  },
+  "recurrencePatterns": [
+    {
+      "id": "RP-01",
+      "category": "Conciseness",
+      "title": "Recurring filler adverbs",
+      "description": "Frequent use of vague intensifiers without quantitative backing.",
+      "severity": "high",
+      "frequency": 4,
+      "docCount": 2,
+      "triggerSignals": ["basically", "very"],
+      "avoidanceRule": "Delete vague intensifiers and cite concrete metrics or conditions.",
+      "evidence": [
+        {
+          "docId": "1abc123...",
+          "docTitle": "Draft 1",
+          "sourceType": "comment",
+          "reviewer": "Reviewer A",
+          "quote": "basically very fast",
+          "before": "basically very fast",
+          "after": "2.4x faster",
+          "outcome": "accepted"
+        }
+      ]
+    }
+  ],
+  "reviewerCriteria": [
+    {
+      "id": "RC-01",
+      "reviewer": "Reviewer A",
+      "focusArea": "Conclusion-first structure",
+      "criterion": "State the key conclusion in the opening sentence of each section.",
+      "priority": "high",
+      "typicalFeedbackStyle": "Direct inline rewrite with brief rationale"
+    }
+  ],
+  "preservedAuthorStyle": [
+    {
+      "id": "AS-01",
+      "trait": "Practical real-world analogies",
+      "description": "Uses grounded engineering analogies to make abstract trade-offs intuitive.",
+      "doNotRewriteRule": "Do NOT flatten the author's practical analogies into generic textbook prose.",
+      "positiveExamples": ["Treat the revision lock like a railway signal block."]
+    }
+  ],
+  "selfCheckChecklist": [
+    "Scan for vague filler adverbs ('basically', 'very') and replace with concrete evidence."
+  ]
+}
+```
+
+When passed to `gdocumentor_proofread` (`profile` file path or inline `writingProfile`), each item in `suggestions[]` may additionally include `recurrenceRisk` (`"high" | "medium" | "low"`), `profilePatternId` (validated deterministically against loaded profile IDs), and `historicalEvidence`, while `learningSummary` includes `selfCheckChecklist[]`.
+
+

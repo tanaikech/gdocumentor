@@ -284,6 +284,13 @@ func writeLocalProofreadReport(
 				}
 				sb.WriteString("\n")
 			}
+			if len(out.LearningSummary.SelfCheckChecklist) > 0 {
+				sb.WriteString("### ✅ 執筆・提出前のセルフチェックリスト（プロファイル適用）\n")
+				for _, chk := range out.LearningSummary.SelfCheckChecklist {
+					sb.WriteString(fmt.Sprintf("- [ ] %s\n", chk))
+				}
+				sb.WriteString("\n")
+			}
 		}
 	} else {
 		sb.WriteString("## 1. 🎓 Writing Coach & Learning Summary\n\n")
@@ -305,6 +312,13 @@ func writeLocalProofreadReport(
 				sb.WriteString("### 🚀 Actionable Tips for Next Time\n")
 				for _, t := range out.LearningSummary.ActionableTips {
 					sb.WriteString(fmt.Sprintf("- %s\n", t))
+				}
+				sb.WriteString("\n")
+			}
+			if len(out.LearningSummary.SelfCheckChecklist) > 0 {
+				sb.WriteString("### ✅ Pre-Submission Self-Check Checklist (Profile-Guided)\n")
+				for _, chk := range out.LearningSummary.SelfCheckChecklist {
+					sb.WriteString(fmt.Sprintf("- [ ] %s\n", chk))
 				}
 				sb.WriteString("\n")
 			}
@@ -342,11 +356,23 @@ func writeLocalProofreadReport(
 			if isJa {
 				sb.WriteString(fmt.Sprintf("### 💡 ヒント #%d — [%s] %s\n", idx+1, item.Category, loc))
 				sb.WriteString(fmt.Sprintf("- **🎯 対象箇所**: `%s`\n", item.OriginalText))
+				if item.RecurrenceRisk != "" || item.ProfilePatternID != "" {
+					sb.WriteString(fmt.Sprintf("- **⚠️ 再発リスク**: `%s` %s\n", strings.ToUpper(item.RecurrenceRisk), item.ProfilePatternID))
+				}
+				if item.HistoricalEvidence != "" {
+					sb.WriteString(fmt.Sprintf("- **📜 過去の推敲履歴との関連**: %s\n", item.HistoricalEvidence))
+				}
 				sb.WriteString(fmt.Sprintf("- **💡 見直しの理由（問題点）**: %s\n", item.Reason))
 				sb.WriteString(fmt.Sprintf("- **🎓 推敲のヒント**: %s\n\n", item.LearningPoint))
 			} else {
 				sb.WriteString(fmt.Sprintf("### 💡 Hint #%d — [%s] %s\n", idx+1, item.Category, loc))
 				sb.WriteString(fmt.Sprintf("- **🎯 Flagged Phrase**: `%s`\n", item.OriginalText))
+				if item.RecurrenceRisk != "" || item.ProfilePatternID != "" {
+					sb.WriteString(fmt.Sprintf("- **⚠️ Recurrence Risk**: `%s` %s\n", strings.ToUpper(item.RecurrenceRisk), item.ProfilePatternID))
+				}
+				if item.HistoricalEvidence != "" {
+					sb.WriteString(fmt.Sprintf("- **📜 Historical Evidence**: %s\n", item.HistoricalEvidence))
+				}
 				sb.WriteString(fmt.Sprintf("- **💡 Issue to Check**: %s\n", item.Reason))
 				sb.WriteString(fmt.Sprintf("- **🎓 Coaching Hint**: %s\n\n", item.LearningPoint))
 			}
@@ -372,9 +398,21 @@ func writeLocalProofreadReport(
 			sb.WriteString(fmt.Sprintf("+ %s\n", item.SuggestedText))
 			sb.WriteString("```\n")
 			if isJa {
+				if item.RecurrenceRisk != "" || item.ProfilePatternID != "" {
+					sb.WriteString(fmt.Sprintf("- **⚠️ 再発リスク**: `%s` %s\n", strings.ToUpper(item.RecurrenceRisk), item.ProfilePatternID))
+				}
+				if item.HistoricalEvidence != "" {
+					sb.WriteString(fmt.Sprintf("- **📜 過去の推敲履歴との関連**: %s\n", item.HistoricalEvidence))
+				}
 				sb.WriteString(fmt.Sprintf("- **💡 推敲の理由**: %s\n", item.Reason))
 				sb.WriteString(fmt.Sprintf("- **🎓 学習ポイント**: %s\n\n", item.LearningPoint))
 			} else {
+				if item.RecurrenceRisk != "" || item.ProfilePatternID != "" {
+					sb.WriteString(fmt.Sprintf("- **⚠️ Recurrence Risk**: `%s` %s\n", strings.ToUpper(item.RecurrenceRisk), item.ProfilePatternID))
+				}
+				if item.HistoricalEvidence != "" {
+					sb.WriteString(fmt.Sprintf("- **📜 Historical Evidence**: %s\n", item.HistoricalEvidence))
+				}
 				sb.WriteString(fmt.Sprintf("- **💡 Reason for Revision**: %s\n", item.Reason))
 				sb.WriteString(fmt.Sprintf("- **🎓 Learning Point**: %s\n\n", item.LearningPoint))
 			}
@@ -484,6 +522,13 @@ func writeLocalSummaryReport(outputPath string, out *CLIOutput, isJa bool) error
 				}
 				sb.WriteString("\n")
 			}
+			if len(out.LearningSummary.SelfCheckChecklist) > 0 {
+				sb.WriteString("### ✅ 執筆・提出前のセルフチェックリスト（プロファイル適用）\n")
+				for _, chk := range out.LearningSummary.SelfCheckChecklist {
+					sb.WriteString(fmt.Sprintf("- [ ] %s\n", chk))
+				}
+				sb.WriteString("\n")
+			}
 		}
 		if len(out.AnalyzedItems) > 0 {
 			sb.WriteString("---\n\n## 2. 🔍 既存の提案・コメント分析一覧\n\n")
@@ -521,6 +566,13 @@ func writeLocalSummaryReport(outputPath string, out *CLIOutput, isJa bool) error
 				sb.WriteString("### 🚀 Actionable Tips for Next Time\n")
 				for _, t := range out.LearningSummary.ActionableTips {
 					sb.WriteString(fmt.Sprintf("- %s\n", t))
+				}
+				sb.WriteString("\n")
+			}
+			if len(out.LearningSummary.SelfCheckChecklist) > 0 {
+				sb.WriteString("### ✅ Pre-Submission Self-Check Checklist (Profile-Guided)\n")
+				for _, chk := range out.LearningSummary.SelfCheckChecklist {
+					sb.WriteString(fmt.Sprintf("- [ ] %s\n", chk))
 				}
 				sb.WriteString("\n")
 			}

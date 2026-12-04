@@ -36,11 +36,12 @@ const (
 	DefaultMaxInlineTextBytes = 2 * 1024 * 1024
 )
 
-// LearningSummary holds the structured 3-part Writing Coach & Learning Summary.
+// LearningSummary holds the structured 3-part Writing Coach & Learning Summary (plus optional profile self-check checklist).
 type LearningSummary struct {
 	RevisionsDigest     string   `json:"revisionsDigest"`
 	WeakPointsAndHabits []string `json:"weakPointsAndHabits"`
 	ActionableTips      []string `json:"actionableTips"`
+	SelfCheckChecklist  []string `json:"selfCheckChecklist,omitempty"`
 }
 
 // ProofreadResult represents the structured JSON response from Gemini or a Host AI Agent during proofreading / code review.

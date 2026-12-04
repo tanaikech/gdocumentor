@@ -261,4 +261,21 @@ After parsing the JSON output from `stdout` (see [`references/json_schema.md`](r
    - **Revisions Digest (`learningSummary.revisionsDigest`)**
    - **Observed Habits & Weaknesses (`learningSummary.weakPointsAndHabits`)**
    - **Actionable Tips for Future Writing/Coding (`learningSummary.actionableTips`)**
-3. **Summarize key matched suggestions (`matchedSuggestions` / `matchedElementSuggestions`)**, including file/line coordinates (`filePath`, `lineNumber`), category, original vs. suggested text, reason (`💡`), and learning point (`🎓`).
+   - **Pre-Submission Self-Check Checklist (`learningSummary.selfCheckChecklist`)** (when a `WritingProfile` is applied)
+3. **Summarize key matched suggestions (`matchedSuggestions` / `matchedElementSuggestions`)**, including file/line coordinates (`filePath`, `lineNumber`), category, recurrence risk (`recurrenceRisk` / `profilePatternId` / `historicalEvidence`), original vs. suggested text, reason (`💡`), and learning point (`🎓`).
+
+---
+
+## Writing Profile Extraction & Recurrence Prevention (`gdocumentor_profile` / `profile` / `advise`, v1.2.0)
+
+Use **`gdocumentor_profile`** (MCP) or `gdocumentor profile` (CLI) to analyze comments (open & resolved via Drive API v3), inline suggestions, actual revision diffs (`exportLinks["text/plain"]`), and Decision Records across 1 or more historical Google Docs, synthesizing a reusable **3-pillar `WritingProfile`** (`recurrencePatterns`, `reviewerCriteria`, `preservedAuthorStyle`, `selfCheckChecklist`).
+
+- **MCP Host-AI Flow (0 `GEMINI_API_KEY`)**:
+  1. Call `gdocumentor_profile` with `docIds` (or `docId`) and `lang` → receives `preparedContext` (`sourceDocuments`, distilled `coachingPrompt`, `expectedJsonSchema`).
+  2. Synthesize `WritingProfile` JSON with your own LLM and either call `gdocumentor_profile` again with `aiProfileResult` + `outputPath` (`profileFormat: "json"|"md"|"both"`) to save it, or pass it directly to `gdocumentor_proofread` via `writingProfile` (or `profile: "<path>"`).
+- **CLI Standalone / Pipeline / 1-Step**:
+  - Extract: `gdocumentor profile -d <doc1>,<doc2> -o profile.json --profile-format both -l ja`
+  - Apply: `gdocumentor advise --profile profile.json -d <target1>,<target2> -l ja` (also works with `--no-auth -i draft.md`)
+  - Pipe: `gdocumentor profile -d <doc1>,<doc2> --json | gdocumentor proofread --profile - -d <target>`
+  - 1-Step: `gdocumentor proofread --learn-from <doc1>,<doc2> --save-profile profile.json -d <target>`
+- Full schema details: [references/json_schema.md](references/json_schema.md).
