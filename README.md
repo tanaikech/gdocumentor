@@ -135,6 +135,23 @@ Reading these articles sparked the idea that programmatic Google Docs suggestion
 
 Below is a concise end-to-end example verified against live Google Docs (read-only on source Doc A; suggestions + Summary Tab applied only to target Doc B):
 
+```mermaid
+flowchart TD
+    subgraph A["Feature A: Read-Only Profile Extraction (gdocumentor profile)"]
+        DA["Past Google Doc(s) (Doc A)\nPending Suggestions + Open/Resolved Comments\n+ Revision Diffs (100% Read-Only / Unmodified)"]
+        DA -->|"Docs API v1 + Drive API v3 (GET only)"| WP["WritingProfile v1.0 (JSON / Markdown)\n1. Recurrence Patterns (RP-01..RP-03)\n2. Reviewer Criteria (RC-01..RC-02)\n3. Preserved Author Style (AS-01: Analogies)\n4. Pre-Submission Self-Check Checklist"]
+    end
+
+    WP -->|"Saved File (--profile)\nUnix Pipe (--profile -)\nor 1-Step (--learn-from)"| B1
+
+    subgraph B["Feature B: Recurrence-Prevention Review (gdocumentor advise --profile)"]
+        DB["New Draft Google Doc (Doc B)\n(New Topic + Repeated Habits + Technical Analogy)"] --> B1["Profile-Guided AI Review\n+ Deterministic Pattern-ID Guard"]
+        B1 --> OUT1["Recurrence Risks Flagged (RP-01..RP-03)\nInline Suggestions + Grounded Doc A Evidence"]
+        B1 --> OUT2["Author Voice Protected (AS-01)\nTechnical Analogy Left Untouched & Praised"]
+        B1 --> OUT3["Summary Tab & Self-Check Checklist\n(🎓 DocuMentor AI Summary)"]
+    end
+```
+
 ```bash
 # 1. Extract a reusable 3-pillar WritingProfile (JSON + Markdown) from past Google Doc(s) — 100% read-only on source Docs
 gdocumentor profile -d "<PAST_DOC_A>" --profile-format both -o writing_profile.json -l ja
