@@ -156,22 +156,22 @@ flowchart TD
 
 ```bash
 # 1. Extract a reusable 3-pillar WritingProfile (JSON + Markdown) from past Google Doc(s) — 100% read-only on source Docs
-gdocumentor profile -d "<PAST_DOC_A>" --profile-format both -o writing_profile.json -l ja
+gdocumentor profile -d "<PAST_DOC_A>" --profile-format both -o writing_profile.json -l en
 
 # 2. Apply the extracted profile to a brand-new Google Doc (Doc B) to catch recurring habits & generate a self-check checklist
-gdocumentor advise --profile writing_profile.json -d "<NEW_DOC_B>" --summary-tab -l ja
+gdocumentor advise --profile writing_profile.json -d "<NEW_DOC_B>" --summary-tab -l en
 
 # (Or run in a single pipeline / 1-step command)
-gdocumentor profile -d "<PAST_DOC_A>" --json | gdocumentor proofread --profile - -d "<NEW_DOC_B>" -l ja
-gdocumentor proofread --learn-from "<PAST_DOC_A>" --save-profile writing_profile.json -d "<NEW_DOC_B>" -l ja
+gdocumentor profile -d "<PAST_DOC_A>" --json | gdocumentor proofread --profile - -d "<NEW_DOC_B>" -l en
+gdocumentor proofread --learn-from "<PAST_DOC_A>" --save-profile writing_profile.json -d "<NEW_DOC_B>" -l en
 ```
 
 | Target Passage in New Draft (Doc B) | Profile-Guided Result | Matched Pattern | Grounded Historical Evidence (from Doc A) |
 | :--- | :--- | :---: | :--- |
-| Redundant modifier stack (`基本的に非常に安定しています`) | Flagged & tightened (`安定しています`) | **`RP-02`** (`high`) | Cites previous revision in Doc A (`基本的に非常に高速に動作します` → `高速に動作します`) |
-| Duplicate synonym (`いろいろな様々なワークロード`) | Flagged & unified (`多様なワークロード`) | **`RP-01`** (`high`) | Cites previous revision in Doc A (`いろいろな様々なデータ` → `多様なデータ`) |
-| Colloquial auxiliary verb (`負担を大きく減らしてくれます`) | Flagged & neutralized (`負担を大きく軽減します`) | **`RP-03`** (`medium`) | Cites previous revision in Doc A (`衝突するのを防いでくれます` → `衝突するのを防ぎます`) |
-| Intuitive technical analogy (`駅の券売機の手前にある案内板のような存在`) | **Preserved untouched** (praised in feedback) | **`AS-01`** (Voice) | Honored `doNotRewriteRule` extracted from Doc A's railway-block analogy |
+| Redundant modifier stack (`basically very stable`) | Flagged & tightened (`stable`) | **`RP-02`** (`high`) | Cites previous revision in Doc A (`basically operates very fast` → `operates fast`) |
+| Duplicate synonym (`various diverse workloads`) | Flagged & unified (`diverse workloads`) | **`RP-01`** (`high`) | Cites previous revision in Doc A (`various diverse data` → `diverse data`) |
+| Colloquial phrasing (`kindly helps reduce the load for us`) | Flagged & neutralized (`significantly reduces the load`) | **`RP-03`** (`medium`) | Cites previous revision in Doc A (`kindly prevents collisions for us` → `prevents collisions`) |
+| Intuitive technical analogy (`like an information board right in front of station ticket machines`) | **Preserved untouched** (praised in feedback) | **`AS-01`** (Voice) | Honored `doNotRewriteRule` extracted from Doc A's railway-block analogy |
 
 ---
 
