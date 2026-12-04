@@ -133,6 +133,8 @@ Reading these articles sparked the idea that programmatic Google Docs suggestion
 
 ### Live Walkthrough: Learning from Past Google Docs (`profile`) & Preventing Recurrence on New Drafts (`advise --profile`)
 
+![gdocumentor v1.2.0 Writing Profile & Recurrence-Prevention Workflow](images/writing_profile_workflow_infographic.jpg)
+
 Below is a concise end-to-end example verified against live Google Docs (read-only on source Doc A; suggestions + Summary Tab applied only to target Doc B):
 
 ```mermaid
