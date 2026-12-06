@@ -884,7 +884,7 @@ description: Proofread and review local manuscripts, multi-file source code, spe
    - In **Claude Desktop, Claude Code, Cursor, VS Code (GitHub Copilot), Windsurf, and Gemini CLI**, call the MCP tool directly (e.g. ` + "`gdocumentor_proofread`" + `). In **Google Antigravity**, call via ` + "`call_mcp_tool`" + ` (` + "`ServerName: \"gdocumentor_server\"`" + `).
    - **Two-Phase Host-AI Flow**:
      - **Phase 1**: Call ` + "`gdocumentor_proofread`" + ` (or ` + "`gdocumentor_summary`" + ` / ` + "`gdocumentor_draft`" + `) with target parameters (` + "`inputs`" + `, ` + "`targets`" + `, ` + "`docId`" + `, ` + "`mode`" + `, ` + "`lang`" + `, etc.). It returns ` + "`status: \"needs_agent_inference\"`" + ` and ` + "`preparedContext`" + ` (` + "`systemInstruction`" + `, ` + "`userPrompt`" + `, ` + "`responseSchema`" + `, ` + "`documentId`" + `).
-     - **Phase 2**: Generate the JSON matching ` + "`responseSchema`" + ` using your own AI reasoning, then call the same MCP tool again passing ` + "`aiResult`" + ` (and ` + "`docId: preparedContext.documentId`" + `, ` + "`skipDocInsert: true`" + ` if a new Google Doc was created in Phase 1).
+     - **Phase 2**: Generate the JSON matching ` + "`responseSchema`" + ` using your own AI reasoning, then call the same MCP tool again passing ` + "`aiResult`" + ` (or ` + "`aiProfileResult`" + ` with ` + "`exportRulesPath`" + ` / ` + "`profileFormat: \"rules\"`" + ` for ` + "`gdocumentor_profile`" + `, and ` + "`docId: preparedContext.documentId`" + `, ` + "`skipDocInsert: true`" + ` if a new Google Doc was created in Phase 1).
 2. **CLI Tool Mode (ONLY when explicitly requested in the user's prompt — ` + "`GEMINI_API_KEY`" + ` required)**:
    - Run the ` + "`gdocumentor`" + ` CLI binary via shell ONLY when the user explicitly asks to run ` + "`gdocumentor`" + ` as a CLI command.
 `
@@ -893,7 +893,7 @@ const defaultEmbeddedRuleMD = `# DocuMentor AI (` + "`gdocumentor`" + `) — Wor
 
 1. **Default to MCP Server (` + "`gdocumentor_server`" + `, No ` + "`GEMINI_API_KEY`" + ` Required)**:
    - Use MCP tools (` + "`gdocumentor_proofread`" + `, ` + "`gdocumentor_profile`" + `, ` + "`gdocumentor_summary`" + `, ` + "`gdocumentor_draft`" + `, ` + "`gdocumentor_edit`" + `, ` + "`gdocumentor_inspect`" + `, ` + "`gdocumentor_manage`" + `) by default.
-   - Follow the two-phase Host-AI flow: Phase 1 returns ` + "`preparedContext`" + `, your own AI model generates the JSON matching ` + "`responseSchema`" + `, and Phase 2 applies ` + "`aiResult`" + ` / ` + "`aiSummaryResult`" + ` / ` + "`generatedDraft`" + ` to Google Docs.
+   - Follow the two-phase Host-AI flow: Phase 1 returns ` + "`preparedContext`" + `, your own AI model generates the JSON matching ` + "`responseSchema`" + `, and Phase 2 applies ` + "`aiResult`" + ` / ` + "`aiSummaryResult`" + ` / ` + "`aiProfileResult`" + ` (with optional ` + "`exportRulesPath`" + `) / ` + "`generatedDraft`" + ` to Google Docs.
 2. **CLI Tool Only When Explicitly Requested (` + "`GEMINI_API_KEY`" + ` Required)**:
    - Only invoke the ` + "`gdocumentor`" + ` CLI command in the terminal when the user's prompt explicitly asks to use ` + "`gdocumentor`" + ` as a CLI tool.
 `

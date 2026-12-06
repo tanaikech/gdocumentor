@@ -22,7 +22,7 @@ import (
 )
 
 // Version is the semantic version of the DocuMentor AI Go CLI & Agent Skill.
-var Version = "1.2.0"
+var Version = "1.2.1"
 
 // Options holds all parsed CLI flags, subcommand settings, and Agent Skill JSON input parameters.
 type Options struct {
@@ -114,7 +114,8 @@ type Options struct {
 	WritingProfile    *profile.WritingProfile `json:"writingProfile,omitempty"`    // inline WritingProfile JSON for MCP / --input-json
 	LearnFrom         []string                `json:"learnFrom,omitempty"`         // --learn-from <doc1,doc2>: 1-step extract profile then proofread target(s)
 	SaveProfilePath   string                  `json:"saveProfile,omitempty"`       // --save-profile <path>: save extracted profile during 1-step --learn-from run
-	ProfileFormat     string                  `json:"profileFormat,omitempty"`     // --profile-format <json|md|both>: output format for profile subcommand
+	ProfileFormat     string                  `json:"profileFormat,omitempty"`     // --profile-format <json|md|rules|both|all>: output format for profile subcommand
+	ExportRulesPath   string                  `json:"exportRulesPath,omitempty"`   // --export-rules / --rules-out <path>: export --rules-compatible Markdown rulebook
 	MaxRevisions      int                     `json:"maxRevisions,omitempty"`      // --max-revisions <N>: max historical revisions sampled per doc (default 5; 0 skips)
 	HasMaxRevisions   bool                    `json:"-"`                           // true if --max-revisions was explicitly provided
 	AuthorFilter      string                  `json:"author,omitempty"`            // --author <name>: optional author identity hint for profile extraction
@@ -367,6 +368,12 @@ func ParseArgs(args []string) (*Options, error) {
 				return nil, err
 			}
 			opts.ProfileFormat = strings.ToLower(strings.TrimSpace(v))
+		case "--export-rules", "--rules-out":
+			v, err := nextVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.ExportRulesPath = strings.TrimSpace(v)
 		case "--max-revisions":
 			v, err := nextVal()
 			if err != nil {
@@ -1100,6 +1107,9 @@ func ParseArgs(args []string) (*Options, error) {
 		opts.ProfilePath = workspace.NormalizeCrossPlatformPath(opts.ProfilePath)
 	}
 	opts.SaveProfilePath = workspace.NormalizeCrossPlatformPath(opts.SaveProfilePath)
+	if strings.TrimSpace(opts.ExportRulesPath) != "" && strings.TrimSpace(opts.ExportRulesPath) != "-" {
+		opts.ExportRulesPath = workspace.NormalizeCrossPlatformPath(opts.ExportRulesPath)
+	}
 	// Bidirectionally normalize DocID <-> DocIDs
 	if strings.TrimSpace(opts.DocID) != "" && len(opts.DocIDs) == 0 {
 		opts.DocIDs = splitCommaOrKeep(opts.DocID)
@@ -1142,7 +1152,41 @@ func ParseArgs(args []string) (*Options, error) {
 
 	opts.Lang = gemini.NormalizeLanguageCode(opts.Lang)
 
+	// Validate --profile-format and reject "-" for rulebook file outputs
+	opts.ProfileFormat = strings.ToLower(strings.TrimSpace(opts.ProfileFormat))
+	if err := validateProfileOutputOptions(opts); err != nil {
+		return nil, err
+	}
+
 	return opts, nil
+}
+
+func isRulesProfileFormat(format string) bool {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "rules", "rulebook", "all":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateProfileOutputOptions(opts *Options) error {
+	if opts == nil {
+		return nil
+	}
+	fmtVal := strings.ToLower(strings.TrimSpace(opts.ProfileFormat))
+	switch fmtVal {
+	case "", "json", "md", "markdown", "rules", "rulebook", "both", "all":
+	default:
+		return fmt.Errorf("invalid --profile-format %q: must be one of json, md, rules, both, all", opts.ProfileFormat)
+	}
+	if strings.TrimSpace(opts.ExportRulesPath) == "-" {
+		return errors.New("--export-rules cannot write to stdout (\"-\"); specify a local file path or use --json and read rulesMarkdown")
+	}
+	if strings.TrimSpace(opts.OutputPath) == "-" && (isRulesProfileFormat(fmtVal) || opts.Command == "profile") {
+		return errors.New("-o / --output cannot be \"-\" when writing profile or rules files; specify a local file path or use --json (and read rulesMarkdown for rules)")
+	}
+	return nil
 }
 
 // Run executes the CLI application with strict stdout/stderr separation.
@@ -1257,6 +1301,13 @@ func ExecuteOptions(ctx context.Context, opts *Options, stderr io.Writer) (*CLIO
 	}
 	if len(opts.DocIDs) > 0 && strings.TrimSpace(opts.DocID) == "" {
 		opts.DocID = opts.DocIDs[0]
+	}
+	opts.ProfileFormat = strings.ToLower(strings.TrimSpace(opts.ProfileFormat))
+	if strings.TrimSpace(opts.ExportRulesPath) != "" && strings.TrimSpace(opts.ExportRulesPath) != "-" {
+		opts.ExportRulesPath = workspace.NormalizeCrossPlatformPath(opts.ExportRulesPath)
+	}
+	if err := validateProfileOutputOptions(opts); err != nil {
+		return nil, err
 	}
 
 	isAgentMode := opts.PrepareOnly || opts.UseAgentAI ||

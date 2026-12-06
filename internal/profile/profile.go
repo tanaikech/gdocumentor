@@ -25,8 +25,12 @@ const (
 )
 
 var (
-	reLeadingFence  = regexp.MustCompile(`(?i)^` + "```" + `[a-z0-9_-]*\s*\n?`)
-	reTrailingFence = regexp.MustCompile(`\n?` + "```" + `\s*$`)
+	reLeadingFence       = regexp.MustCompile(`(?i)^` + "```" + `[a-z0-9_-]*\s*\n?`)
+	reTrailingFence      = regexp.MustCompile(`\n?` + "```" + `\s*$`)
+	reInlineWhitespace   = regexp.MustCompile(`[\r\n\t ]+`)
+	reRulePersonaHeading = regexp.MustCompile(`(?i)^#{1,4}\s*(?:AIの?(?:位置づけ|立場|役割|ペルソナ)|推敲者の?(?:位置づけ|立場|役割)|ペルソナ|ロール|AI\s*(?:Persona|Role|Positioning|Identity)|(?:Reviewer|Coach)\s*(?:Persona|Role)|Persona|Role)\s*$`)
+	reRulePersonaKV      = regexp.MustCompile(`(?i)^[-*]?\s*\**(?:AIの?(?:位置づけ|立場|役割|ペルソナ)|推敲者の?(?:位置づけ|立場|役割)|ペルソナ|ロール|AI\s*(?:Persona|Role|Positioning|Identity)|(?:Reviewer|Coach)\s*(?:Persona|Role)|Persona|Role)\**\s*[:：]\s*(.+)$`)
+	reRulePersonaDirect  = regexp.MustCompile(`(?i)^(?:あなたは[^\n]+|あなたの(?:立場|役割|位置づけ)は[^\n]+|You\s+are\s+(?:a|an|the)\s+[^\n]+|Act\s+as\s+(?:a|an|the)\s+[^\n]+)$`)
 )
 
 // EvidenceRef anchors a pattern or criterion to a concrete historical review item.
@@ -670,14 +674,327 @@ func RenderMarkdown(p *WritingProfile, isJa bool) string {
 	return sb.String()
 }
 
-// SaveToFile writes a WritingProfile to disk in JSON, Markdown, or both formats.
+// RenderRulesMarkdown compiles a WritingProfile into concise, imperative Markdown suitable for
+// `--rules` / `--rules-dir` ingestion across proofread, draft, summary, and local `--no-auth` modes.
+// Template labels and all LLM-generated content lines are sanitized so that workspace.ExtractPersonaFromRagRules
+// never extracts an accidental persona override.
+func RenderRulesMarkdown(p *WritingProfile, isJa bool) string {
+	if p == nil {
+		return ""
+	}
+
+	var sb strings.Builder
+	docCount := p.ExtractionStats.DocumentsAnalyzed
+	if docCount == 0 {
+		docCount = len(p.SourceDocuments)
+	}
+	var docTitles []string
+	for _, d := range p.SourceDocuments {
+		if title := sanitizeRuleInline(firstNonEmpty(d.Title, d.DocID)); title != "" {
+			docTitles = append(docTitles, title)
+		}
+	}
+
+	if isJa {
+		sb.WriteString("# 執筆・推敲ルールブック\n\n")
+		if ts := sanitizeRuleInline(p.GeneratedAt); ts != "" {
+			sb.WriteString("- **生成日時**: " + ts + "\n")
+		}
+		if author := sanitizeRuleInline(p.AuthorIdentity); author != "" {
+			sb.WriteString("- **対象執筆者**: " + author + "\n")
+		}
+		if docCount > 0 {
+			if len(docTitles) > 0 {
+				sb.WriteString(fmt.Sprintf("- **参照ドキュメント**: %d件（%s）\n", docCount, strings.Join(docTitles, " / ")))
+			} else {
+				sb.WriteString(fmt.Sprintf("- **参照ドキュメント**: %d件\n", docCount))
+			}
+		}
+		if summary := sanitizeRuleInline(p.Summary); summary != "" {
+			sb.WriteString("- **概要**: " + summary + "\n")
+		}
+		sb.WriteString("\n")
+
+		sb.WriteString("## 1. 再発防止ルール（必須）\n\n")
+		if len(p.RecurrencePatterns) == 0 {
+			sb.WriteString("（抽出された再発防止ルールはありません）\n\n")
+		}
+		for i, rp := range p.RecurrencePatterns {
+			id := firstNonEmpty(sanitizeRuleInline(rp.ID), fmt.Sprintf("RP-%02d", i+1))
+			title := firstNonEmpty(sanitizeRuleInline(rp.Title), id)
+			sev := firstNonEmpty(sanitizeRuleInline(rp.Severity), "medium")
+			cat := sanitizeRuleInline(rp.Category)
+			if cat != "" {
+				sb.WriteString(fmt.Sprintf("### [%s] %s（重要度: `%s` / カテゴリ: `%s`）\n", id, title, sev, cat))
+			} else {
+				sb.WriteString(fmt.Sprintf("### [%s] %s（重要度: `%s`）\n", id, title, sev))
+			}
+			if rule := sanitizeRuleInline(rp.AvoidanceRule); rule != "" {
+				sb.WriteString("- **必須ルール（回避・修正）**: " + rule + "\n")
+			}
+			if desc := sanitizeRuleInline(rp.Description); desc != "" && desc != sanitizeRuleInline(rp.AvoidanceRule) {
+				sb.WriteString("- **背景・傾向**: " + desc + "\n")
+			}
+			if sigs := sanitizeRuleSlice(rp.TriggerSignals); len(sigs) > 0 {
+				sb.WriteString("- **検出シグナル**: " + strings.Join(sigs, " / ") + "\n")
+			}
+			for _, ev := range rp.Evidence {
+				before := sanitizeRuleInline(ev.Before)
+				after := sanitizeRuleInline(ev.After)
+				quote := sanitizeRuleInline(ev.Quote)
+				if before != "" || after != "" {
+					sb.WriteString(fmt.Sprintf("- **修正例（Before -> After）**: `%s` -> `%s`", before, after))
+					if outcome := sanitizeRuleInline(ev.Outcome); outcome != "" {
+						sb.WriteString(fmt.Sprintf("（%s）", outcome))
+					}
+					sb.WriteString("\n")
+				} else if quote != "" {
+					sb.WriteString(fmt.Sprintf("- **指摘例**: 「%s」", quote))
+					if outcome := sanitizeRuleInline(ev.Outcome); outcome != "" {
+						sb.WriteString(fmt.Sprintf("（%s）", outcome))
+					}
+					sb.WriteString("\n")
+				}
+			}
+			sb.WriteString("\n")
+		}
+
+		sb.WriteString("## 2. レビュー評価基準\n\n")
+		if len(p.ReviewerCriteria) == 0 {
+			sb.WriteString("（抽出されたレビュー評価基準はありません）\n\n")
+		}
+		for i, rc := range p.ReviewerCriteria {
+			id := firstNonEmpty(sanitizeRuleInline(rc.ID), fmt.Sprintf("RC-%02d", i+1))
+			focus := firstNonEmpty(sanitizeRuleInline(rc.FocusArea), id)
+			prio := firstNonEmpty(sanitizeRuleInline(rc.Priority), "medium")
+			revLabel := ""
+			if rev := sanitizeRuleInline(rc.Reviewer); rev != "" {
+				revLabel = " / 評価者: " + rev
+			}
+			sb.WriteString(fmt.Sprintf("### [%s] %s（優先度: `%s`%s）\n", id, focus, prio, revLabel))
+			if crit := sanitizeRuleInline(rc.Criterion); crit != "" {
+				sb.WriteString("- **評価基準**: " + crit + "\n")
+			}
+			if style := sanitizeRuleInline(rc.TypicalFeedbackStyle); style != "" {
+				sb.WriteString("- **典型的な指摘スタイル**: " + style + "\n")
+			}
+			sb.WriteString("\n")
+		}
+
+		sb.WriteString("## 3. 維持すべき執筆スタイル（上書き禁止ガードレール）\n\n")
+		if len(p.PreservedAuthorStyle) == 0 {
+			sb.WriteString("（抽出された維持スタイルはありません）\n\n")
+		}
+		for i, as := range p.PreservedAuthorStyle {
+			id := firstNonEmpty(sanitizeRuleInline(as.ID), fmt.Sprintf("AS-%02d", i+1))
+			trait := firstNonEmpty(sanitizeRuleInline(as.Trait), id)
+			sb.WriteString(fmt.Sprintf("### [%s] %s\n", id, trait))
+			if rule := sanitizeRuleInline(as.DoNotRewriteRule); rule != "" {
+				sb.WriteString("- **上書き禁止ルール**: " + rule + "\n")
+			}
+			if desc := sanitizeRuleInline(as.Description); desc != "" && desc != sanitizeRuleInline(as.DoNotRewriteRule) {
+				sb.WriteString("- **スタイル特徴**: " + desc + "\n")
+			}
+			for _, ex := range sanitizeRuleSlice(as.PositiveExamples) {
+				sb.WriteString(fmt.Sprintf("- **良い表現例**: 「%s」\n", ex))
+			}
+			sb.WriteString("\n")
+		}
+
+		if items := sanitizeRuleSlice(p.SelfCheckChecklist); len(items) > 0 {
+			sb.WriteString("## 4. 提出前チェックリスト\n\n")
+			for _, item := range items {
+				sb.WriteString("- [ ] " + item + "\n")
+			}
+			sb.WriteString("\n")
+		}
+
+		return sanitizeRenderedRulesMarkdown(sb.String())
+	}
+
+	// English rulebook rendering
+	sb.WriteString("# Writing & Review Rulebook\n\n")
+	if ts := sanitizeRuleInline(p.GeneratedAt); ts != "" {
+		sb.WriteString("- **Generated At**: " + ts + "\n")
+	}
+	if author := sanitizeRuleInline(p.AuthorIdentity); author != "" {
+		sb.WriteString("- **Author**: " + author + "\n")
+	}
+	if docCount > 0 {
+		if len(docTitles) > 0 {
+			sb.WriteString(fmt.Sprintf("- **Source Documents**: %d (%s)\n", docCount, strings.Join(docTitles, ", ")))
+		} else {
+			sb.WriteString(fmt.Sprintf("- **Source Documents**: %d\n", docCount))
+		}
+	}
+	if summary := sanitizeRuleInline(p.Summary); summary != "" {
+		sb.WriteString("- **Summary**: " + summary + "\n")
+	}
+	sb.WriteString("\n")
+
+	sb.WriteString("## 1. Mandatory Recurrence Prevention Rules\n\n")
+	if len(p.RecurrencePatterns) == 0 {
+		sb.WriteString("*(No mandatory recurrence prevention rules recorded.)*\n\n")
+	}
+	for i, rp := range p.RecurrencePatterns {
+		id := firstNonEmpty(sanitizeRuleInline(rp.ID), fmt.Sprintf("RP-%02d", i+1))
+		title := firstNonEmpty(sanitizeRuleInline(rp.Title), id)
+		sev := firstNonEmpty(sanitizeRuleInline(rp.Severity), "medium")
+		cat := sanitizeRuleInline(rp.Category)
+		if cat != "" {
+			sb.WriteString(fmt.Sprintf("### [%s] %s (Severity: `%s` | Category: `%s`)\n", id, title, sev, cat))
+		} else {
+			sb.WriteString(fmt.Sprintf("### [%s] %s (Severity: `%s`)\n", id, title, sev))
+		}
+		if rule := sanitizeRuleInline(rp.AvoidanceRule); rule != "" {
+			sb.WriteString("- **MUST / AVOID**: " + rule + "\n")
+		}
+		if desc := sanitizeRuleInline(rp.Description); desc != "" && desc != sanitizeRuleInline(rp.AvoidanceRule) {
+			sb.WriteString("- **Rationale**: " + desc + "\n")
+		}
+		if sigs := sanitizeRuleSlice(rp.TriggerSignals); len(sigs) > 0 {
+			sb.WriteString("- **Trigger Signals**: " + strings.Join(sigs, " / ") + "\n")
+		}
+		for _, ev := range rp.Evidence {
+			before := sanitizeRuleInline(ev.Before)
+			after := sanitizeRuleInline(ev.After)
+			quote := sanitizeRuleInline(ev.Quote)
+			if before != "" || after != "" {
+				sb.WriteString(fmt.Sprintf("- **Example (Before -> After)**: `%s` -> `%s`", before, after))
+				if outcome := sanitizeRuleInline(ev.Outcome); outcome != "" {
+					sb.WriteString(fmt.Sprintf(" (%s)", outcome))
+				}
+				sb.WriteString("\n")
+			} else if quote != "" {
+				sb.WriteString(fmt.Sprintf("- **Observed Example**: %q", quote))
+				if outcome := sanitizeRuleInline(ev.Outcome); outcome != "" {
+					sb.WriteString(fmt.Sprintf(" (%s)", outcome))
+				}
+				sb.WriteString("\n")
+			}
+		}
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString("## 2. Reviewer Evaluation Criteria\n\n")
+	if len(p.ReviewerCriteria) == 0 {
+		sb.WriteString("*(No reviewer evaluation criteria recorded.)*\n\n")
+	}
+	for i, rc := range p.ReviewerCriteria {
+		id := firstNonEmpty(sanitizeRuleInline(rc.ID), fmt.Sprintf("RC-%02d", i+1))
+		focus := firstNonEmpty(sanitizeRuleInline(rc.FocusArea), id)
+		prio := firstNonEmpty(sanitizeRuleInline(rc.Priority), "medium")
+		revLabel := ""
+		if rev := sanitizeRuleInline(rc.Reviewer); rev != "" {
+			revLabel = " | Reviewer: " + rev
+		}
+		sb.WriteString(fmt.Sprintf("### [%s] %s (Priority: `%s`%s)\n", id, focus, prio, revLabel))
+		if crit := sanitizeRuleInline(rc.Criterion); crit != "" {
+			sb.WriteString("- **Evaluation Standard**: " + crit + "\n")
+		}
+		if style := sanitizeRuleInline(rc.TypicalFeedbackStyle); style != "" {
+			sb.WriteString("- **Typical Feedback Style**: " + style + "\n")
+		}
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString("## 3. Preserved Author Style (Do-Not-Rewrite Guardrails)\n\n")
+	if len(p.PreservedAuthorStyle) == 0 {
+		sb.WriteString("*(No preserved author style guardrails recorded.)*\n\n")
+	}
+	for i, as := range p.PreservedAuthorStyle {
+		id := firstNonEmpty(sanitizeRuleInline(as.ID), fmt.Sprintf("AS-%02d", i+1))
+		trait := firstNonEmpty(sanitizeRuleInline(as.Trait), id)
+		sb.WriteString(fmt.Sprintf("### [%s] %s\n", id, trait))
+		if rule := sanitizeRuleInline(as.DoNotRewriteRule); rule != "" {
+			sb.WriteString("- **DO NOT OVERWRITE**: " + rule + "\n")
+		}
+		if desc := sanitizeRuleInline(as.Description); desc != "" && desc != sanitizeRuleInline(as.DoNotRewriteRule) {
+			sb.WriteString("- **Style Note**: " + desc + "\n")
+		}
+		for _, ex := range sanitizeRuleSlice(as.PositiveExamples) {
+			sb.WriteString(fmt.Sprintf("- **Positive Example**: %q\n", ex))
+		}
+		sb.WriteString("\n")
+	}
+
+	if items := sanitizeRuleSlice(p.SelfCheckChecklist); len(items) > 0 {
+		sb.WriteString("## 4. Pre-Submission Verification Checklist\n\n")
+		for _, item := range items {
+			sb.WriteString("- [ ] " + item + "\n")
+		}
+		sb.WriteString("\n")
+	}
+
+	return sanitizeRenderedRulesMarkdown(sb.String())
+}
+
+func sanitizeRuleInline(s string) string {
+	cleaned := strings.TrimSpace(reInlineWhitespace.ReplaceAllString(s, " "))
+	return cleaned
+}
+
+func sanitizeRuleSlice(items []string) []string {
+	var out []string
+	for _, item := range items {
+		if clean := sanitizeRuleInline(item); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func sanitizeRenderedRulesMarkdown(md string) string {
+	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if reRulePersonaHeading.MatchString(trimmed) || reRulePersonaKV.MatchString(trimmed) || reRulePersonaDirect.MatchString(trimmed) {
+			lines[i] = "> " + trimmed
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// SaveRulesFile renders a WritingProfile as a `--rules`-compatible Markdown rulebook and writes it
+// as UTF-8 to outputPath, creating parent directories as needed. Rejects empty paths and "-".
+func SaveRulesFile(outputPath string, p *WritingProfile, isJa bool) (string, error) {
+	if p == nil {
+		return "", errors.New("writing profile is nil")
+	}
+	trimmed := strings.TrimSpace(outputPath)
+	if trimmed == "" {
+		return "", errors.New("rules output path is empty")
+	}
+	if trimmed == "-" {
+		return "", errors.New(`stdout ("-") is not supported for rules file output; specify a file path or use --json and read "rulesMarkdown"`)
+	}
+	if dir := filepath.Dir(trimmed); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("failed to create rules output directory %q: %w", dir, err)
+		}
+	}
+	content := RenderRulesMarkdown(p, isJa)
+	if err := os.WriteFile(trimmed, []byte(content), 0o644); err != nil {
+		return "", fmt.Errorf("failed to write rules file %q: %w", trimmed, err)
+	}
+	return trimmed, nil
+}
+
+// SaveToFile writes a WritingProfile to disk in JSON, Markdown, rules Markdown, both (json+md), or all (json+md+rules) formats.
 // Returns the list of written file paths.
 func SaveToFile(outputPath string, p *WritingProfile, format string, isJa bool) ([]string, error) {
-	if p == nil || strings.TrimSpace(outputPath) == "" {
+	trimmedOut := strings.TrimSpace(outputPath)
+	if p == nil || trimmedOut == "" {
 		return nil, nil
 	}
+	if trimmedOut == "-" {
+		return nil, errors.New(`stdout ("-") is not supported for profile file output; specify a file path or use --json (and read "writingProfile" / "rulesMarkdown")`)
+	}
 	fmtNorm := strings.ToLower(strings.TrimSpace(format))
-	ext := strings.ToLower(filepath.Ext(outputPath))
+	ext := strings.ToLower(filepath.Ext(trimmedOut))
 	if fmtNorm == "" {
 		switch ext {
 		case ".md", ".markdown":
@@ -687,7 +1004,7 @@ func SaveToFile(outputPath string, p *WritingProfile, format string, isJa bool) 
 		}
 	}
 
-	if dir := filepath.Dir(outputPath); dir != "" && dir != "." {
+	if dir := filepath.Dir(trimmedOut); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("failed to create output directory %q: %w", dir, err)
 		}
@@ -707,17 +1024,23 @@ func SaveToFile(outputPath string, p *WritingProfile, format string, isJa bool) 
 	var written []string
 	switch fmtNorm {
 	case "json":
-		if err := writeJSON(outputPath); err != nil {
+		if err := writeJSON(trimmedOut); err != nil {
 			return nil, err
 		}
-		written = append(written, outputPath)
+		written = append(written, trimmedOut)
 	case "md", "markdown":
-		if err := writeMD(outputPath); err != nil {
+		if err := writeMD(trimmedOut); err != nil {
 			return nil, err
 		}
-		written = append(written, outputPath)
+		written = append(written, trimmedOut)
+	case "rules", "rulebook":
+		saved, err := SaveRulesFile(trimmedOut, p, isJa)
+		if err != nil {
+			return nil, err
+		}
+		written = append(written, saved)
 	case "both":
-		stem := strings.TrimSuffix(outputPath, ext)
+		stem := strings.TrimSuffix(trimmedOut, ext)
 		jsonPath := stem + ".json"
 		mdPath := stem + ".md"
 		if err := writeJSON(jsonPath); err != nil {
@@ -727,8 +1050,24 @@ func SaveToFile(outputPath string, p *WritingProfile, format string, isJa bool) 
 			return nil, err
 		}
 		written = append(written, jsonPath, mdPath)
+	case "all":
+		stem := strings.TrimSuffix(trimmedOut, ext)
+		stem = strings.TrimSuffix(stem, ".rules")
+		jsonPath := stem + ".json"
+		mdPath := stem + ".md"
+		rulesPath := stem + ".rules.md"
+		if err := writeJSON(jsonPath); err != nil {
+			return nil, err
+		}
+		if err := writeMD(mdPath); err != nil {
+			return nil, err
+		}
+		if _, err := SaveRulesFile(rulesPath, p, isJa); err != nil {
+			return nil, err
+		}
+		written = append(written, jsonPath, mdPath, rulesPath)
 	default:
-		return nil, fmt.Errorf("invalid --profile-format %q: must be 'json', 'md', or 'both'", format)
+		return nil, fmt.Errorf("invalid --profile-format %q: must be 'json', 'md', 'rules', 'both', or 'all'", format)
 	}
 	return written, nil
 }

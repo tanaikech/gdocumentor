@@ -720,8 +720,9 @@ USAGE:
 
 FLAGS:
   -d, --doc-id <id|url>       Historical Google Doc ID/URL (comma-separated, repeated -d, or positional args)
-  -o, --output <path>         Save profile to a local file (.json or .md)
-      --profile-format <fmt>  Output format: "json" (default), "md", or "both"
+  -o, --output <path>         Save profile or rulebook to a local file (.json, .md, or --rules Markdown)
+      --profile-format <fmt>  Output format: "json" (default), "md", "rules", "both" (json+md), or "all" (json+md+rules)
+      --export-rules <path>   Also export a --rules-compatible Markdown rulebook to <path> (alias: --rules-out)
       --max-revisions <N>     Max Drive revisions sampled per doc for diff extraction (default: 5; 0 skips)
       --author <name>         Optional author identity hint to distinguish writer from reviewers
       --reviewer <name>       Optional reviewer name filter
@@ -736,15 +737,20 @@ EXAMPLES:
   # 1. Extract a reusable JSON + Markdown profile from multiple past Google Docs
   gdocumentor profile -d "<DOC_1>,<DOC_2>" --profile-format both -o writing_profile.json -l ja
 
-  # 2. Apply a saved profile to prevent recurring mistakes on a new Google Doc (or local file with --no-auth)
+  # 2. Export a portable --rules Markdown rulebook (and optional JSON profile) from past Google Docs
+  gdocumentor profile -d "<DOC_1>,<DOC_2>" --export-rules team_rules.md -o writing_profile.json -l en
+  gdocumentor profile -d "<DOC_1>,<DOC_2>" --profile-format rules -o team_rules.md
+  gdocumentor proofread -d "<TARGET_DOC>" --rules team_rules.md
+
+  # 3. Apply a saved profile to prevent recurring mistakes on a new Google Doc (or local file with --no-auth)
   gdocumentor advise --profile writing_profile.json -d "<TARGET_DOC>" -l ja
   gdocumentor proofread --no-auth --profile writing_profile.json -i draft.md -o review.md -l ja
 
-  # 3. Unix pipeline (Feature A -> Feature B in one command)
+  # 4. Unix pipeline (Feature A -> Feature B in one command)
   gdocumentor profile -d "<DOC_1>,<DOC_2>" --json | gdocumentor proofread --profile - -d "<TARGET_DOC>" -l ja
 
-  # 4. Native 1-step chain (extract, optionally save profile, and review target Docs in one run)
-  gdocumentor proofread --learn-from "<DOC_1>,<DOC_2>" --save-profile profile.json -d "<TARGET_DOC>" -l ja
+  # 5. Native 1-step chain (extract, optionally save profile/rules, and review target Docs in one run)
+  gdocumentor proofread --learn-from "<DOC_1>,<DOC_2>" --save-profile profile.json --export-rules team_rules.md -d "<TARGET_DOC>" -l ja
 `
 	fmt.Fprint(w, text)
 }

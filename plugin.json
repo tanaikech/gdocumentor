@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "gdocumentor",
   "displayName": "gdocumentor (DocuMentor AI)",
-  "version": "1.2.0",
-  "description": "Socratic AI writing & code review coach, recurrence-prevention WritingProfile engine (profile/advise), and 0-token Google Docs editor (Go CLI, Zero-GEMINI_API_KEY Host-AI MCP Server with 7 tools & 7-Client Skill Installer with WSL2<->Windows bridge). Extracts 3-pillar writing profiles from Google Docs comments/suggestions/revision diffs and applies them to prevent recurring mistakes while preserving author voice.",
+  "version": "1.2.1",
+  "description": "Socratic AI writing & code review coach, recurrence-prevention WritingProfile & --rules rulebook export engine (profile/advise), and 0-token Google Docs editor (Go CLI, Zero-GEMINI_API_KEY Host-AI MCP Server with 7 tools & 7-Client Skill Installer with WSL2<->Windows bridge). Extracts 3-pillar writing profiles and reusable --rules Markdown rulebooks from Google Docs comments/suggestions/revision diffs to prevent recurring mistakes while preserving author voice.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Extract a 3-pillar WritingProfile (recurrence patterns, reviewer criteria, preserved author style) from historical Google Docs and review a new draft to prevent recurring mistakes",

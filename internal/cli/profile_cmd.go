@@ -52,9 +52,58 @@ func resolvePathInWorkDir(p, workDir string) string {
 	return filepath.Join(strings.TrimSpace(workDir), trimmed)
 }
 
+func saveProfileAndRulesOutputs(opts *Options, prof *profile.WritingProfile, isJa bool) (writtenPaths []string, outFile string, rulesOutPath string, rulesMD string, err error) {
+	seen := make(map[string]bool)
+	addPath := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		writtenPaths = append(writtenPaths, p)
+	}
+
+	fmtNorm := strings.ToLower(strings.TrimSpace(opts.ProfileFormat))
+	if outPath := resolvePathInWorkDir(opts.OutputPath, opts.WorkDir); outPath != "" {
+		paths, saveErr := profile.SaveToFile(outPath, prof, fmtNorm, isJa)
+		if saveErr != nil {
+			return nil, "", "", "", saveErr
+		}
+		for _, p := range paths {
+			addPath(p)
+		}
+		switch fmtNorm {
+		case "rules", "rulebook":
+			if len(paths) > 0 {
+				rulesOutPath = paths[0]
+			}
+		case "all":
+			if len(paths) > 0 {
+				rulesOutPath = paths[len(paths)-1]
+			}
+		}
+	}
+
+	if exportPath := resolvePathInWorkDir(opts.ExportRulesPath, opts.WorkDir); exportPath != "" {
+		savedRules, saveErr := profile.SaveRulesFile(exportPath, prof, isJa)
+		if saveErr != nil {
+			return nil, "", "", "", saveErr
+		}
+		rulesOutPath = savedRules
+		addPath(savedRules)
+	}
+
+	if len(writtenPaths) > 0 {
+		outFile = writtenPaths[0]
+	}
+	if isRulesProfileFormat(fmtNorm) || strings.TrimSpace(opts.ExportRulesPath) != "" {
+		rulesMD = profile.RenderRulesMarkdown(prof, isJa)
+	}
+	return writtenPaths, outFile, rulesOutPath, rulesMD, nil
+}
+
 // executeProfileCommand implements Feature A (`gdocumentor profile`):
 // extracts pending suggestions, open/resolved Drive comments, revision diffs, and Decision Record outcomes
-// across one or more Google Docs and synthesizes a structured 3-pillar WritingProfile (JSON / Markdown).
+// across one or more Google Docs and synthesizes a structured 3-pillar WritingProfile (JSON / Markdown / --rules).
 func executeProfileCommand(
 	ctx context.Context,
 	opts *Options,
@@ -71,17 +120,9 @@ func executeProfileCommand(
 	if opts.AIProfileResult != nil && len(docIDs) == 0 {
 		prof := opts.AIProfileResult
 		profile.EnrichMetadata(prof, nil, opts.Lang, opts.AuthorFilter, false, nil)
-		var writtenPaths []string
-		if outPath := resolvePathInWorkDir(opts.OutputPath, opts.WorkDir); outPath != "" {
-			paths, err := profile.SaveToFile(outPath, prof, opts.ProfileFormat, isJa)
-			if err != nil {
-				return nil, err
-			}
-			writtenPaths = paths
-		}
-		outFile := ""
-		if len(writtenPaths) > 0 {
-			outFile = writtenPaths[0]
+		writtenPaths, outFile, rulesOutPath, rulesMD, err := saveProfileAndRulesOutputs(opts, prof, isJa)
+		if err != nil {
+			return nil, err
 		}
 		return &CLIOutput{
 			Success:            true,
@@ -92,6 +133,8 @@ func executeProfileCommand(
 			Language:           opts.Lang,
 			OutputFilePath:     outFile,
 			ProfileOutputPaths: writtenPaths,
+			RulesOutputPath:    rulesOutPath,
+			RulesMarkdown:      rulesMD,
 			WritingProfile:     prof,
 		}, nil
 	}
@@ -182,7 +225,7 @@ func executeProfileCommand(
 			Warnings:        warnings,
 			PreparedContext: &AgentPreparedContext{
 				Phase:                "phase1_prepared_for_agent_ai",
-				NextStepInstructions: "Synthesize the structured 3-pillar WritingProfile JSON yourself using your own LLM following coachingPrompt and expectedJsonSchema, then call gdocumentor_profile again with docIds and aiProfileResult (plus outputPath/profileFormat if saving locally), OR pass the resulting WritingProfile directly into gdocumentor_proofread as writingProfile.",
+				NextStepInstructions: "Synthesize the structured 3-pillar WritingProfile JSON yourself using your own LLM following coachingPrompt and expectedJsonSchema, then call gdocumentor_profile again with docIds and aiProfileResult (plus outputPath/profileFormat: \"json\"|\"md\"|\"rules\"|\"both\"|\"all\" and/or exportRulesPath to save locally), OR pass the resulting WritingProfile directly into gdocumentor_proofread as writingProfile.",
 				DocumentID:           histories[0].DocumentID,
 				DocumentURL:          histories[0].DocumentURL,
 				SourceDocuments:      tmpProf.SourceDocuments,
@@ -218,17 +261,9 @@ func executeProfileCommand(
 		}
 	}
 
-	var writtenPaths []string
-	if outPath := resolvePathInWorkDir(opts.OutputPath, opts.WorkDir); outPath != "" {
-		paths, saveErr := profile.SaveToFile(outPath, prof, opts.ProfileFormat, isJa)
-		if saveErr != nil {
-			return nil, saveErr
-		}
-		writtenPaths = paths
-	}
-	outFile := ""
-	if len(writtenPaths) > 0 {
-		outFile = writtenPaths[0]
+	writtenPaths, outFile, rulesOutPath, rulesMD, saveErr := saveProfileAndRulesOutputs(opts, prof, isJa)
+	if saveErr != nil {
+		return nil, saveErr
 	}
 
 	return &CLIOutput{
@@ -240,6 +275,8 @@ func executeProfileCommand(
 		Language:           opts.Lang,
 		OutputFilePath:     outFile,
 		ProfileOutputPaths: writtenPaths,
+		RulesOutputPath:    rulesOutPath,
+		RulesMarkdown:      rulesMD,
 		DocumentID:         histories[0].DocumentID,
 		DocumentURL:        histories[0].DocumentURL,
 		DocumentTitle:      histories[0].Title,
@@ -299,6 +336,7 @@ func resolveLoadedProfile(
 		profileOpts.DocIDs = opts.LearnFrom
 		profileOpts.Inputs = nil
 		profileOpts.OutputPath = opts.SaveProfilePath
+		profileOpts.ExportRulesPath = opts.ExportRulesPath
 		profOut, err := executeProfileCommand(ctx, &profileOpts, docsClient, geminiClient, spin, resolvedModel, false, isJa)
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("failed during --learn-from profile extraction: %w", err)
@@ -399,8 +437,22 @@ func RenderWritingProfileReport(w io.Writer, out *CLIOutput) {
 		}
 	}
 
+	renderedRules := false
 	for _, savedPath := range out.ProfileOutputPaths {
 		RenderLocalOutputBox(w, savedPath, false, isJa)
+		if out.RulesOutputPath != "" && savedPath == out.RulesOutputPath {
+			renderedRules = true
+		}
+	}
+	if out.RulesOutputPath != "" && !renderedRules {
+		RenderLocalOutputBox(w, out.RulesOutputPath, false, isJa)
+	}
+	if out.RulesOutputPath != "" {
+		if isJa {
+			fmt.Fprintf(w, "   %s📘 --rules 用ルールブック保存済み:%s %s\n", ansiBold+ansiGreen, ansiReset, out.RulesOutputPath)
+		} else {
+			fmt.Fprintf(w, "   %s📘 Saved --rules rulebook:%s %s\n", ansiBold+ansiGreen, ansiReset, out.RulesOutputPath)
+		}
 	}
 	fmt.Fprintf(w, "%s%s%s\n", ansiCyan, sep, ansiReset)
 }

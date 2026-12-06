@@ -280,9 +280,27 @@ When `gdocumentor_proofread`, `gdocumentor_summary`, or `gdocumentor_draft` is c
 
 ---
 
-## 4. Writing Profile Schema (`gdocumentor_profile` / `WritingProfile` v1.0, v1.2.0)
+## 4. Writing Profile & `--rules` Rulebook Export Schema (`gdocumentor_profile` / `WritingProfile` v1.0, v1.2.1)
 
-`gdocumentor_profile` extracts a canonical 3-pillar `WritingProfile` from 1+ historical Google Docs (pending suggestions, open & resolved Drive comments/replies, sampled revision diffs via `exportLinks["text/plain"]`, and local Decision Records):
+`gdocumentor_profile` extracts a canonical 3-pillar `WritingProfile` from 1+ historical Google Docs (pending suggestions, open & resolved Drive comments/replies, sampled revision diffs via `exportLinks["text/plain"]`, and local Decision Records) and can deterministically compile it into a portable, persona-trigger-safe **`--rules`-compatible Markdown rulebook** (0 extra tokens):
+
+### 4.1 Profile & Rulebook Export Request / Response Fields (v1.2.1)
+
+| Field | Scope | Values / Type | Behavior |
+| :--- | :--- | :--- | :--- |
+| `profileFormat` (`--profile-format`) | Request (`gdocumentor_profile` / CLI) | `"json"`, `"md"` (`"markdown"`), `"rules"` (`"rulebook"`), `"both"` (`json`+`md`), `"all"` (`json`+`md`+`rules`) | Controls output file format(s) for `outputPath` (`-o`). With `"all"`, writes `<stem>.json`, `<stem>.md`, and `<stem>.rules.md`. With `"rules"` and no `outputPath`, populates `rulesMarkdown` in JSON output. |
+| `exportRulesPath` (`--export-rules` / `--rules-out`) | Request (`gdocumentor_profile`, `proofread --learn-from`, CLI) | `string` (local file path; `"-"` is rejected with an actionable error) | Writes the compiled `--rules`-compatible Markdown rulebook to the specified path (resolved against `workDir`), independent of `outputPath` / `profileFormat`. |
+| `profileOutputPaths` | Response (`CLIOutput`) | `string[]` | All profile/rulebook file paths written during the run. |
+| `rulesOutputPath` | Response (`CLIOutput`) | `string` | Path of the exported `--rules` Markdown file when written via `exportRulesPath` or `profileFormat: "rules"|"all"`. |
+| `rulesMarkdown` | Response (`CLIOutput`) | `string` | Compiled `--rules`-compatible Markdown content (populated when `profileFormat` is `"rules"`/`"all"` or `exportRulesPath` is set, enabling clean piping/MCP consumption). |
+
+### 4.2 `--rules` vs. `--profile` Selection & Precedence Guidance
+
+- **`--rules <generated.md>` (MCP `rules: ["<generated.md>"]`)**: Injects `<organization_rules>` **before** the system prompt as **"HIGHEST PRIORITY"** and works across **`proofread`, `draft`, `summary`, `--rules-dir`, `--drive-rag`, and `--no-auth`**. Does **not** activate profile-specific JSON fields (`recurrenceRisk`, `profilePatternId`, `historicalEvidence`) or deterministic pattern-ID validation. Exported rulebooks automatically sanitize/prefix lines so `ExtractPersonaFromRagRules` never overrides `--persona`.
+- **`--profile <profile.json>` (MCP `profile` / `writingProfile`)**: Injects `<writing_profile>` at the **end** of the prompt for `proofread`/`advise`, enabling `recurrenceRisk`, `profilePatternId` validation, `historicalEvidence`, and `selfCheckChecklist`.
+- **Recommendation**: Use `--rules` for portable, team-shareable, cross-command enforcement (`proofread`/`draft`/`summary`/`--rules-dir`); use `--profile` for structured recurrence-risk tracking. Avoid passing duplicate copies of both generated from the same source docs (to avoid token duplication and priority tension) unless intentionally layering team org rules (`--rules`) with a personal profile (`--profile`).
+
+### 4.3 Canonical `WritingProfile` v1.0 JSON Schema
 
 ```json
 {

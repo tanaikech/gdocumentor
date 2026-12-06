@@ -1469,6 +1469,52 @@ func TestMultiLanguageFlagNormalizationAndPrompts(t *testing.T) {
 	}
 }
 
+func TestParseArgsProfileRulesExportAndValidation(t *testing.T) {
+	// Valid --profile-format values and --export-rules / --rules-out aliases
+	validFormats := []string{"json", "md", "markdown", "rules", "rulebook", "both", "all"}
+	for _, fm := range validFormats {
+		opts, err := ParseArgs([]string{"profile", "-d", "doc1", "--profile-format", fm, "--export-rules", "out/rules.md"})
+		if err != nil {
+			t.Fatalf("ParseArgs(--profile-format %q) unexpected error: %v", fm, err)
+		}
+		if opts.ProfileFormat != fm || opts.ExportRulesPath != "out/rules.md" {
+			t.Fatalf("unexpected opts for format %q: %+v", fm, opts)
+		}
+	}
+
+	// Alias --rules-out
+	aliasOpts, err := ParseArgs([]string{"profile", "-d", "doc1", "--rules-out", "team_rules.md"})
+	if err != nil {
+		t.Fatalf("ParseArgs(--rules-out) unexpected error: %v", err)
+	}
+	if aliasOpts.ExportRulesPath != "team_rules.md" {
+		t.Fatalf("expected ExportRulesPath=team_rules.md, got %q", aliasOpts.ExportRulesPath)
+	}
+
+	// Reject invalid --profile-format
+	if _, err := ParseArgs([]string{"profile", "-d", "doc1", "--profile-format", "yaml"}); err == nil || !strings.Contains(err.Error(), "invalid --profile-format") {
+		t.Fatalf("expected invalid --profile-format error, got: %v", err)
+	}
+
+	// Reject --export-rules -
+	if _, err := ParseArgs([]string{"profile", "-d", "doc1", "--export-rules", "-"}); err == nil || !strings.Contains(err.Error(), "rulesMarkdown") {
+		t.Fatalf("expected --export-rules '-' rejection error, got: %v", err)
+	}
+
+	// Reject -o - for profile / rules
+	if _, err := ParseArgs([]string{"profile", "-d", "doc1", "--profile-format", "rules", "-o", "-"}); err == nil || !strings.Contains(err.Error(), "rulesMarkdown") {
+		t.Fatalf("expected -o '-' rejection error for profile rules, got: %v", err)
+	}
+
+	// Verify profile help mentions --export-rules and rules|all
+	var helpBuf bytes.Buffer
+	PrintSubcommandHelp(&helpBuf, "profile")
+	helpText := helpBuf.String()
+	if !strings.Contains(helpText, "--export-rules") || !strings.Contains(helpText, `"rules"`) || !strings.Contains(helpText, `"all"`) {
+		t.Fatalf("profile help missing v1.2.1 rules-export flags:\n%s", helpText)
+	}
+}
+
 
 
 

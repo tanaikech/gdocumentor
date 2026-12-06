@@ -961,6 +961,8 @@ type CLIOutput struct {
 	DecisionRecord              *gdocs.DecisionRecordSummary     `json:"decisionRecord,omitempty"`
 	WritingProfile              *profile.WritingProfile          `json:"writingProfile,omitempty"`
 	ProfileOutputPaths          []string                         `json:"profileOutputPaths,omitempty"`
+	RulesOutputPath             string                           `json:"rulesOutputPath,omitempty"`
+	RulesMarkdown               string                           `json:"rulesMarkdown,omitempty"`
 	ProfileSource               string                           `json:"profileSource,omitempty"`
 	DocErrors                   []gdocs.MultiDocHistoryError     `json:"docErrors,omitempty"`
 	Warnings                    []string                         `json:"warnings,omitempty"`

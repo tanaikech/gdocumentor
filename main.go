@@ -10,7 +10,7 @@ import (
 	"github.com/tanaikech/gdocumentor/internal/cli"
 )
 
-// Version can be injected at build time via -ldflags "-X 'main.Version=v1.2.0'".
+// Version can be injected at build time via -ldflags "-X 'main.Version=v1.2.1'".
 var Version = ""
 
 func main() {

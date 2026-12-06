@@ -266,16 +266,15 @@ After parsing the JSON output from `stdout` (see [`references/json_schema.md`](r
 
 ---
 
-## Writing Profile Extraction & Recurrence Prevention (`gdocumentor_profile` / `profile` / `advise`, v1.2.0)
+## Writing Profile & `--rules` Rulebook Export (`gdocumentor_profile` / `profile` / `advise`, v1.2.1)
 
-Use **`gdocumentor_profile`** (MCP) or `gdocumentor profile` (CLI) to analyze comments (open & resolved via Drive API v3), inline suggestions, actual revision diffs (`exportLinks["text/plain"]`), and Decision Records across 1 or more historical Google Docs, synthesizing a reusable **3-pillar `WritingProfile`** (`recurrencePatterns`, `reviewerCriteria`, `preservedAuthorStyle`, `selfCheckChecklist`).
+Use **`gdocumentor_profile`** (MCP) or `gdocumentor profile` (CLI) to analyze comments (open & resolved via Drive API v3), inline suggestions, revision diffs (`exportLinks["text/plain"]`), and Decision Records across 1+ historical Google Docs, synthesizing a reusable **3-pillar `WritingProfile`** (`recurrencePatterns`, `reviewerCriteria`, `preservedAuthorStyle`, `selfCheckChecklist`) and/or a deterministic, persona-trigger-safe **`--rules` Markdown rulebook** (0 extra tokens).
 
 - **MCP Host-AI Flow (0 `GEMINI_API_KEY`)**:
   1. Call `gdocumentor_profile` with `docIds` (or `docId`) and `lang` → receives `preparedContext` (`sourceDocuments`, distilled `coachingPrompt`, `expectedJsonSchema`).
-  2. Synthesize `WritingProfile` JSON with your own LLM and either call `gdocumentor_profile` again with `aiProfileResult` + `outputPath` (`profileFormat: "json"|"md"|"both"`) to save it, or pass it directly to `gdocumentor_proofread` via `writingProfile` (or `profile: "<path>"`).
-- **CLI Standalone / Pipeline / 1-Step**:
-  - Extract: `gdocumentor profile -d <doc1>,<doc2> -o profile.json --profile-format both -l ja`
-  - Apply: `gdocumentor advise --profile profile.json -d <target1>,<target2> -l ja` (also works with `--no-auth -i draft.md`)
-  - Pipe: `gdocumentor profile -d <doc1>,<doc2> --json | gdocumentor proofread --profile - -d <target>`
-  - 1-Step: `gdocumentor proofread --learn-from <doc1>,<doc2> --save-profile profile.json -d <target>`
-- Full schema details: [references/json_schema.md](references/json_schema.md).
+  2. Synthesize `WritingProfile` JSON with your LLM; call `gdocumentor_profile` with `aiProfileResult` + `outputPath` (`profileFormat: "json"|"md"|"rules"|"both"|"all"`) and/or `exportRulesPath: "<rules.md>"`, or pass directly to `gdocumentor_proofread` (`writingProfile`/`profile`, or `rules: ["<rules.md>"]`).
+- **CLI Standalone / Rules Export / Pipeline / 1-Step**:
+  - Profile + Rules: `gdocumentor profile -d <doc1>,<doc2> -o profile.json --export-rules team_rules.md -l ja` (or `--profile-format rules|all`)
+  - Apply: `gdocumentor advise --profile profile.json -d <target>` OR `gdocumentor proofread --rules team_rules.md -d <target>` (works across `proofread`/`draft`/`summary`/`--no-auth`; avoid passing duplicate copies of both from the same docs)
+  - Pipe / 1-Step: `gdocumentor profile -d <d1>,<d2> --json | gdocumentor proofread --profile - -d <t>` | `--learn-from <d1>,<d2> --export-rules rules.md -d <t>`
+- Full schema & `--rules` vs `--profile` details: [references/json_schema.md](references/json_schema.md).

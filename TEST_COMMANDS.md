@@ -6,7 +6,7 @@
 
 ## Overview
 
-Because `gdocumentor` (`DocuMentor AI`) introduces a new paradigm—transforming Generative AI from a passive "ghostwriter" into an interactive **Writing & Code Review Coach**—this cookbook provides **25 copy-pasteable one-liner commands** together with **a clear checklist of what to verify in the terminal, generated local files, and Google Docs**, and **explicitly specifies for every command whether a Gemini API Key (`GEMINI_API_KEY`) and/or a Google Docs/Drive OAuth2 Access Token is required**.
+Because `gdocumentor` (`DocuMentor AI`) introduces a new paradigm—transforming Generative AI from a passive "ghostwriter" into an interactive **Writing & Code Review Coach**—this cookbook provides **26 copy-pasteable one-liner commands** together with **a clear checklist of what to verify in the terminal, generated local files, and Google Docs**, and **explicitly specifies for every command whether a Gemini API Key (`GEMINI_API_KEY`) and/or a Google Docs/Drive OAuth2 Access Token is required**.
 
 ### Key Design of This Cookbook
 - **One-Command Execution & Full Inspection**:
@@ -545,12 +545,33 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n{"jsonrpc":"2.0","id":2,
 
 ---
 
+### 26. Multi-Doc `--rules` Rulebook Export (`--export-rules` / `--profile-format rules|all`) & Cross-Command Application (`--rules`, v1.2.1)
+- **🔑 Required Credentials:** **`GEMINI_API_KEY`: Required** for CLI `profile` / `proofread` (**Not Required** for 0-token MCP `gdocumentor_profile`) | **Google Docs / Drive OAuth2 Access Token: Required** for multi-doc Google Docs extraction (**Not Required** for `--no-auth --rules` or MCP Phase 2 save).
+
+Exports a deterministic, persona-trigger-safe `--rules`-compatible Markdown rulebook from multiple historical Google Docs (or via 0-token MCP Phase 2) and applies it to a new draft via `--rules`:
+```bash
+# Option A (CLI): Export both WritingProfile JSON and a portable --rules Markdown rulebook, then apply via --rules
+./gdocumentor profile -d "<HIST_DOC_1>,<HIST_DOC_2>" -o /tmp/gdoc_profile26.json --export-rules /tmp/gdoc_rules26.md -l en \
+  && ./gdocumentor proofread --no-auth -i sample/sample_article.md --rules /tmp/gdoc_rules26.md -o /tmp/gdoc_cmd26.md -l en
+
+# Option B (0-Token MCP Host-AI): Export --rules Markdown directly via exportRulesPath & profileFormat: "rules" without GEMINI_API_KEY
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"profileFormat":"rules","exportRulesPath":"/tmp/gdoc_rules26_mcp.md","lang":"en","aiProfileResult":{"summary":"Multi-doc team rulebook","recurrencePatterns":[{"id":"RP-01","category":"Conciseness","title":"Filler phrases","description":"Avoid vague filler words","severity":"high","frequency":3,"docCount":2,"avoidanceRule":"Remove filler adverbs and cite concrete metrics."}],"reviewerCriteria":[{"id":"RC-01","reviewer":"Technical Reviewer","focusArea":"Benchmarks","criterion":"State explicit latency units and failure modes.","priority":"high"}],"preservedAuthorStyle":[{"id":"AS-01","trait":"Key takeaway bullets","description":"Concise summary bullets","doNotRewriteRule":"Preserve Key takeaway bullet formatting."}],"selfCheckChecklist":["Verify every performance claim cites concrete units."]}}}}\n' \
+  | env -u GEMINI_API_KEY ./gdocumentor mcp | jq -c '{isError: .result.isError, rulesOutputPath: .result.structuredContent.rulesOutputPath, hasMarkdown: (.result.structuredContent.rulesMarkdown | length > 0)}'
+```
+
+- **✅ What to Verify**:
+  1. Option A writes `/tmp/gdoc_profile26.json` and `/tmp/gdoc_rules26.md` (with Sections 1–4 and zero `# AI Persona` / `Persona:` trigger leaks), then applies `/tmp/gdoc_rules26.md` via `--rules` to `sample/sample_article.md`.
+  2. Option B succeeds (`"isError": false`) with `GEMINI_API_KEY` unset, writes `/tmp/gdoc_rules26_mcp.md`, and returns `rulesOutputPath` and non-empty `rulesMarkdown`.
+- **🧹 Optional Cleanup**: `rm -f /tmp/gdoc_profile26.json /tmp/gdoc_rules26.md /tmp/gdoc_rules26_mcp.md /tmp/gdoc_cmd26.md`
+
+---
+
 ## 🧹 Batch Cleanup Command for All Temporary Local Files
 
 To remove all temporary local Markdown/text files created in `/tmp` during Parts 1 and 2 at once:
 
 ```bash
-rm -f /tmp/gdoc_cmd*.md /tmp/gdoc_rag13.md /tmp/gdoc_mcp18.md /tmp/gdoc_dual19.md /tmp/gdoc_redir20.txt /tmp/gdoc_file20.txt /tmp/gdoc_profile2*.json /tmp/gdoc_profile2*.md /tmp/gdoc_mcp25_profile.json
+rm -f /tmp/gdoc_cmd*.md /tmp/gdoc_rag13.md /tmp/gdoc_mcp18.md /tmp/gdoc_dual19.md /tmp/gdoc_redir20.txt /tmp/gdoc_file20.txt /tmp/gdoc_profile2*.json /tmp/gdoc_profile2*.md /tmp/gdoc_rules26*.md /tmp/gdoc_mcp25_profile.json
 ```
 
 ---

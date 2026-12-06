@@ -320,3 +320,202 @@ func mustJSONStr(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestProfilePhase2ExportRulesAndMCPDispatch(t *testing.T) {
+	tmp := t.TempDir()
+	sampleProf := &profile.WritingProfile{
+		SchemaVersion: "1.0",
+		Summary:       "Recurring filler adverbs and missing metrics.",
+		RecurrencePatterns: []profile.RecurrencePattern{
+			{
+				ID:            "RP-01",
+				Category:      "Conciseness",
+				Title:         "Filler adverbs",
+				Description:   "Remove 'basically' and 'very'.",
+				Severity:      "high",
+				Frequency:     3,
+				DocCount:      2,
+				AvoidanceRule: "Replace vague adverbs with concrete metrics.",
+			},
+		},
+		ReviewerCriteria: []profile.ReviewerCriterion{
+			{
+				ID:        "RC-01",
+				Reviewer:  "Tech Reviewer",
+				FocusArea: "Precision",
+				Criterion: "Specify units and latency numbers.",
+				Priority:  "high",
+			},
+		},
+		PreservedAuthorStyle: []profile.PreservedStyleTrait{
+			{
+				ID:               "AS-01",
+				Trait:            "Key takeaway bullets",
+				Description:      "Short numbered takeaways.",
+				DoNotRewriteRule: "Keep 'Key takeaway:' lead-in bullets intact.",
+			},
+		},
+		SelfCheckChecklist: []string{"Remove filler adverbs before sharing."},
+	}
+	profBytes, err := json.Marshal(sampleProf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profFile := filepath.Join(tmp, "phase2_input.json")
+	if err := os.WriteFile(profFile, profBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. CLI Phase 2: --ai-profile-result @file --export-rules team_rules.md -o saved_profile.json --json
+	var stdout, stderr bytes.Buffer
+	err = Run(context.Background(), []string{
+		"profile",
+		"--work-dir", tmp,
+		"--ai-profile-result", "@" + profFile,
+		"-o", "saved_profile.json",
+		"--export-rules", "team_rules.md",
+		"--json",
+	}, nil, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("Phase 2 CLI --export-rules failed: %v (stderr: %s)", err, stderr.String())
+	}
+	var out CLIOutput
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+		t.Fatalf("failed to decode CLIOutput JSON: %v\n%s", err, stdout.String())
+	}
+	wantRulesPath := filepath.Join(tmp, "team_rules.md")
+	wantProfPath := filepath.Join(tmp, "saved_profile.json")
+	if !out.Success || out.RulesOutputPath != wantRulesPath || out.OutputFilePath != wantProfPath {
+		t.Fatalf("unexpected CLIOutput paths: %+v", out)
+	}
+	if len(out.ProfileOutputPaths) != 2 {
+		t.Fatalf("expected 2 ProfileOutputPaths, got %v", out.ProfileOutputPaths)
+	}
+	if !strings.Contains(out.RulesMarkdown, "RP-01") || !strings.Contains(out.RulesMarkdown, "AS-01") {
+		t.Fatalf("expected RulesMarkdown to contain RP-01 and AS-01, got:\n%s", out.RulesMarkdown)
+	}
+	diskRules, err := os.ReadFile(wantRulesPath)
+	if err != nil || !strings.Contains(string(diskRules), "RP-01") {
+		t.Fatalf("expected exported rules file %q to contain RP-01 (err=%v)", wantRulesPath, err)
+	}
+
+	// Verify TUI report renders saved --rules rulebook line
+	var tuiBuf bytes.Buffer
+	RenderWritingProfileReport(&tuiBuf, &out)
+	if !strings.Contains(tuiBuf.String(), wantRulesPath) || !strings.Contains(tuiBuf.String(), "--rules") {
+		t.Fatalf("expected TUI report to show saved --rules path, got:\n%s", tuiBuf.String())
+	}
+
+	// 2. CLI Phase 2: --profile-format all -o bundle_out
+	stdout.Reset()
+	stderr.Reset()
+	err = Run(context.Background(), []string{
+		"profile",
+		"--work-dir", tmp,
+		"--ai-profile-result", "@" + profFile,
+		"--profile-format", "all",
+		"-o", "bundle_out",
+		"--json",
+	}, nil, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("Phase 2 --profile-format all failed: %v", err)
+	}
+	var allOut CLIOutput
+	if err := json.Unmarshal(stdout.Bytes(), &allOut); err != nil {
+		t.Fatalf("failed to decode allOut JSON: %v", err)
+	}
+	if len(allOut.ProfileOutputPaths) != 3 || !strings.HasSuffix(allOut.RulesOutputPath, ".rules.md") {
+		t.Fatalf("expected 3 paths and .rules.md RulesOutputPath for format=all, got: paths=%v rulesOut=%q", allOut.ProfileOutputPaths, allOut.RulesOutputPath)
+	}
+
+	// 3. CLI Phase 2: --profile-format rules (no -o, no --export-rules) -> populates RulesMarkdown in JSON without writing files
+	stdout.Reset()
+	stderr.Reset()
+	err = Run(context.Background(), []string{
+		"profile",
+		"--ai-profile-result", "@" + profFile,
+		"--profile-format", "rules",
+		"--json",
+	}, nil, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("Phase 2 --profile-format rules (stdout JSON) failed: %v", err)
+	}
+	var rulesOnlyOut CLIOutput
+	if err := json.Unmarshal(stdout.Bytes(), &rulesOnlyOut); err != nil {
+		t.Fatalf("failed to decode rulesOnlyOut: %v", err)
+	}
+	if rulesOnlyOut.RulesOutputPath != "" || len(rulesOnlyOut.ProfileOutputPaths) != 0 || !strings.Contains(rulesOnlyOut.RulesMarkdown, "RP-01") {
+		t.Fatalf("expected RulesMarkdown populated with no files written, got: %+v", rulesOnlyOut)
+	}
+
+	// 4. MCP Server: schema check + dispatch for exportRulesPath, profileFormat: "rules", and validation errors
+	t.Setenv("GEMINI_API_KEY", "")
+	mcpIn := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"workDir":` + mustJSONStr(tmp) + `,"outputPath":"mcp_p.json","exportRulesPath":"mcp_rules.md","aiProfileResult":` + string(profBytes) + `}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"profileFormat":"rules","aiProfileResult":` + string(profBytes) + `}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"exportRulesPath":"-","aiProfileResult":` + string(profBytes) + `}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"gdocumentor_profile","arguments":{"profileFormat":"xml","aiProfileResult":` + string(profBytes) + `}}}`,
+	}, "\n") + "\n"
+
+	var mcpOut bytes.Buffer
+	if err := RunMCPServer(context.Background(), strings.NewReader(mcpIn), &mcpOut, &mcpServerOverrides{WorkDir: tmp}); err != nil {
+		t.Fatalf("RunMCPServer failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(mcpOut.String()), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 MCP responses, got %d:\n%s", len(lines), mcpOut.String())
+	}
+
+	// Check tools/list schema for gdocumentor_profile
+	var listResp struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &listResp); err != nil {
+		t.Fatalf("failed to decode tools/list: %v", err)
+	}
+	foundProfileSchema := false
+	for _, tool := range listResp.Result.Tools {
+		if tool["name"] == "gdocumentor_profile" {
+			foundProfileSchema = true
+			schema, _ := tool["inputSchema"].(map[string]any)
+			props, _ := schema["properties"].(map[string]any)
+			if _, ok := props["exportRulesPath"]; !ok {
+				t.Errorf("gdocumentor_profile schema missing exportRulesPath")
+			}
+			pf, _ := props["profileFormat"].(map[string]any)
+			enumRaw, _ := json.Marshal(pf["enum"])
+			for _, want := range []string{`"json"`, `"md"`, `"rules"`, `"both"`, `"all"`} {
+				if !strings.Contains(string(enumRaw), want) {
+					t.Errorf("gdocumentor_profile profileFormat enum missing %s: %s", want, string(enumRaw))
+				}
+			}
+		}
+	}
+	if !foundProfileSchema {
+		t.Fatalf("gdocumentor_profile not found in tools/list")
+	}
+
+	// Response 2: exportRulesPath + outputPath
+	if !strings.Contains(lines[1], `"isError":false`) || !strings.Contains(lines[1], `"rulesOutputPath"`) || !strings.Contains(lines[1], `"rulesMarkdown"`) {
+		t.Errorf("expected MCP exportRulesPath call to return rulesOutputPath & rulesMarkdown, got: %s", lines[1])
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "mcp_rules.md")); err != nil {
+		t.Errorf("expected mcp_rules.md to exist on disk: %v", err)
+	}
+
+	// Response 3: profileFormat: "rules" without outputPath returns rulesMarkdown
+	if !strings.Contains(lines[2], `"isError":false`) || !strings.Contains(lines[2], `"rulesMarkdown"`) {
+		t.Errorf("expected MCP profileFormat=rules call to return rulesMarkdown, got: %s", lines[2])
+	}
+
+	// Response 4 & 5: invalid "-" and "xml" return isError:true
+	if !strings.Contains(lines[3], `"isError":true`) {
+		t.Errorf("expected MCP exportRulesPath='-' to return isError:true, got: %s", lines[3])
+	}
+	if !strings.Contains(lines[4], `"isError":true`) {
+		t.Errorf("expected MCP profileFormat='xml' to return isError:true, got: %s", lines[4])
+	}
+}

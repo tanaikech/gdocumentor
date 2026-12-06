@@ -175,7 +175,7 @@ func handleMCPRequest(ctx context.Context, req jsonRPCRequest, overrides *mcpSer
 					"name":    "gdocumentor",
 					"version": Version,
 				},
-				"instructions": "Always call these gdocumentor MCP tools (gdocumentor_proofread, gdocumentor_profile, gdocumentor_summary, gdocumentor_inspect, gdocumentor_draft, gdocumentor_edit, gdocumentor_manage) via call_mcp_tool by default. Do NOT run the gdocumentor CLI binary via shell commands UNLESS the user's prompt explicitly instructs you to use gdocumentor as a CLI tool rather than as an MCP server (in which case the CLI tool uses GEMINI_API_KEY). Always pass workDir (set to the user's current workspace directory) so relative paths in inputs, targets, rules, profile, outputPath, and Markdown images resolve inside the user's workspace. IMPORTANT — HOST-AI (AGENT-SIDE LLM) EXECUTION IN MCP MODE: When invoked as an MCP server, gdocumentor does NOT call an internal Gemini API (GEMINI_API_KEY is NOT required); instead, YOU (the AI agent) generate the proofreading suggestions, writing profile, learning summary, or draft using your own LLM! For gdocumentor_profile (Feature A — extract recurring patterns, reviewer criteria & preserved author style from 1+ historical Google Docs), call gdocumentor_profile with docIds (or docId) to receive preparedContext (distilled comments, suggestions, revision diffs, coachingPrompt, expectedJsonSchema), generate aiProfileResult with your own LLM, and either call gdocumentor_profile again with aiProfileResult (+ outputPath/profileFormat to save) or pass it directly to gdocumentor_proofread as writingProfile (or profile: <path>) for recurrence-prevention coaching! For gdocumentor_proofread, you can use either: (A) 1-Step Fast Path (for local files): read the target file(s) (and any rules/profile/images) with read_file, generate the aiResult JSON, and pass aiResult directly in a single gdocumentor_proofread call; OR (B) 2-Step Universal Path (for existing Google Docs docId, remote URLs, PDFs/DOCX, or --auto-deps): first call gdocumentor_proofread without aiResult (or with prepareOnly: true) to receive preparedContext, generate aiResult using your own LLM, and call gdocumentor_proofread a second time with docId, skipDocInsert: true, and aiResult! Similarly, pass aiSummaryResult to gdocumentor_summary and generatedDraft to gdocumentor_draft.",
+				"instructions": "Always call these gdocumentor MCP tools (gdocumentor_proofread, gdocumentor_profile, gdocumentor_summary, gdocumentor_inspect, gdocumentor_draft, gdocumentor_edit, gdocumentor_manage) via call_mcp_tool by default. Do NOT run the gdocumentor CLI binary via shell commands UNLESS the user's prompt explicitly instructs you to use gdocumentor as a CLI tool rather than as an MCP server (in which case the CLI tool uses GEMINI_API_KEY). Always pass workDir (set to the user's current workspace directory) so relative paths in inputs, targets, rules, profile, outputPath, exportRulesPath, and Markdown images resolve inside the user's workspace. IMPORTANT — HOST-AI (AGENT-SIDE LLM) EXECUTION IN MCP MODE: When invoked as an MCP server, gdocumentor does NOT call an internal Gemini API (GEMINI_API_KEY is NOT required); instead, YOU (the AI agent) generate the proofreading suggestions, writing profile, learning summary, or draft using your own LLM! For gdocumentor_profile (Feature A — extract recurring patterns, reviewer criteria & preserved author style from 1+ historical Google Docs), call gdocumentor_profile with docIds (or docId) to receive preparedContext (distilled comments, suggestions, revision diffs, coachingPrompt, expectedJsonSchema), generate aiProfileResult with your own LLM, and either call gdocumentor_profile again with aiProfileResult (+ outputPath/profileFormat or exportRulesPath to save a --rules Markdown rulebook) or pass it directly to gdocumentor_proofread as writingProfile (or profile/rules: <path>) for recurrence-prevention coaching! For gdocumentor_proofread, you can use either: (A) 1-Step Fast Path (for local files): read the target file(s) (and any rules/profile/images) with read_file, generate the aiResult JSON, and pass aiResult directly in a single gdocumentor_proofread call; OR (B) 2-Step Universal Path (for existing Google Docs docId, remote URLs, PDFs/DOCX, or --auto-deps): first call gdocumentor_proofread without aiResult (or with prepareOnly: true) to receive preparedContext, generate aiResult using your own LLM, and call gdocumentor_proofread a second time with docId, skipDocInsert: true, and aiResult! Similarly, pass aiSummaryResult to gdocumentor_summary and generatedDraft to gdocumentor_draft.",
 			},
 		}
 
@@ -956,13 +956,13 @@ func mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "gdocumentor_profile",
-			"description": "Extract a structured 3-pillar Writing & Review Profile (Recurrence Prevention Patterns, Reviewer Criteria, and Preserved Author Style + Self-Check Checklist) from 1 or more historical Google Docs by analyzing pending suggestions, open & resolved Drive comments/replies, actual revision diffs, and local Decision Records. HOST-AI EXECUTION (0 INTERNAL GEMINI TOKENS): In MCP mode, call gdocumentor_profile first with docIds (or docId) to receive preparedContext (distilled review history, coachingPrompt, expectedJsonSchema), synthesize the WritingProfile JSON with your own LLM, and either call gdocumentor_profile again with aiProfileResult (+ outputPath/profileFormat) to save it, or pass it straight to gdocumentor_proofread as writingProfile.",
+			"description": "Extract a structured 3-pillar Writing & Review Profile (Recurrence Prevention Patterns, Reviewer Criteria, Preserved Author Style + Self-Check Checklist) from 1+ historical Google Docs and optionally export a portable --rules-compatible Markdown rulebook (via exportRulesPath or profileFormat: 'rules'|'all'). HOST-AI EXECUTION (0 INTERNAL GEMINI TOKENS): Call gdocumentor_profile first with docIds/docId to receive preparedContext, synthesize the WritingProfile JSON with your own LLM, then call gdocumentor_profile again with aiProfileResult (+ outputPath/profileFormat/exportRulesPath) to save, or pass it to gdocumentor_proofread as writingProfile.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"workDir": map[string]any{
 						"type":        "string",
-						"description": "Base working directory for resolving relative outputPath.",
+						"description": "Base working directory for resolving relative outputPath and exportRulesPath.",
 					},
 					"docId": map[string]any{
 						"type":        "string",
@@ -983,8 +983,12 @@ func mcpToolDefinitions() []map[string]any {
 					},
 					"profileFormat": map[string]any{
 						"type":        "string",
-						"enum":        []string{"json", "md", "both"},
-						"description": "Output file format when outputPath is specified ('json', 'md', or 'both').",
+						"enum":        []string{"json", "md", "rules", "both", "all"},
+						"description": "Output format: 'json', 'md', 'rules' (--rules Markdown), 'both' (json+md), or 'all' (json+md+rules).",
+					},
+					"exportRulesPath": map[string]any{
+						"type":        "string",
+						"description": "Optional local file path to export a --rules-compatible Markdown rulebook (works standalone or alongside outputPath).",
 					},
 					"author": map[string]any{
 						"type":        "string",
